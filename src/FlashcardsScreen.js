@@ -2,41 +2,23 @@
 import { useMemo, useRef, useState } from 'react';
 import { Animated, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { dueWords, nextDueText } from './srs';
+import { quizReady as canQuiz, shuffle } from './quiz.js';
+import { nextDueText } from './srs.js';
 import { speak } from './speech';
 import QuizScreen from './QuizScreen';
-import { IcCards, IcChevron, IcMedal, IcSpeaker } from './icons';
+import { IcCards, IcChevron, IcClose, IcMedal, IcSpeaker } from './icons';
 import { Mascot, MascotBob } from './Mascot';
 import { PCrown } from './ProIcons';
 import { StickerLarge } from './Sticker';
 import WordOfDayCard from './WordOfDayCard';
 import { FadeIn, GradBtn, Press } from './ui';
-import { UNDER_TAB } from './Chrome';
+import { useTabInset } from './Chrome';
 
 import { F, R, useTheme } from './theme';
 import { DUR, EASE } from './motion';
 
-function shuffle(arr) {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
 export default function FlashcardsScreen({
-  words,
-  onReview,
-  t,
-  wordOfDay,
-  wodSaved,
-  onSaveWod,
-  targetLang,
-  onQuizDone,
-  onSignIn,
-  onOpenPro,
-  isPro,
+  words, due, onReview, onQuizDone, wordOfDay, wodFailed, onRetryWod, wodSaved, onSaveWod, onOpenPro, pro, t,
 }) {
   const { C, SHADOW } = useTheme();
   const s = useMemo(() => makeStyles(C, SHADOW), [C]);
@@ -46,8 +28,8 @@ export default function FlashcardsScreen({
   const [flipped, setFlipped] = useState(false);
   const flipAnim = useRef(new Animated.Value(0)).current;
 
-  const due = useMemo(() => dueWords(words), [words]);
-  const quizReady = words.length >= 4;
+  const tab = useTabInset();
+  const quizReady = useMemo(() => canQuiz(words), [words]);
 
   function doFlip(to) {
     setFlipped(to);
@@ -89,15 +71,15 @@ export default function FlashcardsScreen({
     return (
       <ScrollView
         style={s.hubRoot}
-        contentContainerStyle={{ paddingBottom: UNDER_TAB + 14 }}
+        contentContainerStyle={{ paddingBottom: tab + 20 }}
         showsVerticalScrollIndicator={false}
       >
         <View style={s.hubHead}>
           <Text style={s.title}>{t('learnTitle')}</Text>
           {/* Pro is always in sight but does not shout: a small pill instead of a
               popup. A popup that flies out on its own is annoying and hurts the rating. */}
-          {onOpenPro && !isPro ? (
-            <Press style={s.proPill} onPress={onOpenPro}>
+          {!pro ? (
+            <Press style={s.proPill} onPress={onOpenPro} accessibilityLabel={t('getPro')}>
               <PCrown size={13} color={C.accent} />
               <Text style={s.proPillText}>PRO</Text>
             </Press>
@@ -108,10 +90,10 @@ export default function FlashcardsScreen({
 
         <WordOfDayCard
           word={wordOfDay}
-          lang={targetLang}
+          failed={wodFailed}
+          onRetry={onRetryWod}
           saved={wodSaved}
           onSave={onSaveWod}
-          onSignIn={onSignIn}
           t={t}
         />
 
@@ -175,7 +157,7 @@ export default function FlashcardsScreen({
   if (session && nextIdx === -1) {
     const pct = Math.round((session.correct / session.ids.length) * 100);
     return (
-      <View style={s.center}>
+      <View style={[s.center, { paddingBottom: tab }]}>
         <FadeIn style={{ alignItems: 'center', width: '100%' }}>
           <MascotBob pose={pct >= 60 ? 'celebrate' : 'encourage'} size={160} />
           <Text style={s.bigTitle}>{t('done')}</Text>
@@ -201,9 +183,14 @@ export default function FlashcardsScreen({
   });
 
   return (
-    <View style={s.root}>
-      <View style={s.progressTrack}>
-        <View style={[s.progressFill, { width: progress + '%' }]} />
+    <View style={[s.root, { paddingBottom: tab + 8 }]}>
+      <View style={s.topRow}>
+        <Press onPress={() => setMode('hub')} accessibilityLabel={t('close')} hitSlop={12}>
+          <IcClose size={22} color={C.dim} />
+        </Press>
+        <View style={s.progressTrack}>
+          <View style={[s.progressFill, { width: progress + '%' }]} />
+        </View>
       </View>
       <Text style={s.progress}>{session.index + 1} / {session.ids.length}</Text>
 
@@ -215,11 +202,13 @@ export default function FlashcardsScreen({
             { opacity: frontOpacity, transform: [{ perspective: 1200 }, { rotateY: frontRotate }] },
           ]}
           pointerEvents={flipped ? 'none' : 'auto'}
+          accessibilityElementsHidden={flipped}
+          importantForAccessibility={flipped ? 'no-hide-descendants' : 'auto'}
         >
           <Press style={s.cardInner} onPress={() => doFlip(true)}>
             <Text style={s.cardWord}>{current.word}</Text>
             {current.ipa ? <Text style={s.cardIpa}>{current.ipa}</Text> : null}
-            <Press style={s.speakBtn} onPress={() => speak(current.word, current.lang)}>
+            <Press style={s.speakBtn} onPress={() => speak(current.word, current.lang)} accessibilityLabel={t('listen')}>
               <IcSpeaker size={22} color={C.accent} />
             </Press>
             <Text style={s.tapHint}>{t('tapFlip')}</Text>
@@ -233,10 +222,12 @@ export default function FlashcardsScreen({
             { opacity: backOpacity, transform: [{ perspective: 1200 }, { rotateY: backRotate }] },
           ]}
           pointerEvents={flipped ? 'auto' : 'none'}
+          accessibilityElementsHidden={!flipped}
+          importantForAccessibility={flipped ? 'auto' : 'no-hide-descendants'}
         >
           <Press style={s.cardInner} onPress={() => doFlip(false)}>
             {current.photo ? (
-              <StickerLarge uri={current.photo} outline={current.outline} box={current.box} size={136} style={{ marginBottom: 16 }} />
+              <StickerLarge word={current} size={136} style={{ marginBottom: 16 }} />
             ) : null}
             <Text style={s.cardTranslation}>{current.translation}</Text>
             {current.example ? (
@@ -287,7 +278,7 @@ const makeStyles = (C, SHADOW) =>
     center: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 36 },
     title: { color: C.text, fontSize: 34, letterSpacing: -0.75, fontFamily: F.bold, marginBottom: 18 },
     bigTitle: { color: C.text, fontSize: 22, fontFamily: F.bold, marginTop: 14 },
-    dimText: { color: C.dim, fontSize: 15, textAlign: 'center', marginTop: 8, lineHeight: 21, marginBottom: 22 },
+    dimText: { color: C.dim, fontSize: 15, fontFamily: F.reg, textAlign: 'center', marginTop: 8, lineHeight: 21, marginBottom: 22 },
 
     hubCard: {
       backgroundColor: C.card,
@@ -307,7 +298,7 @@ const makeStyles = (C, SHADOW) =>
       justifyContent: 'center',
     },
     hubCardTitle: { color: C.text, fontSize: 17, letterSpacing: -0.1, fontFamily: F.semi },
-    hubCardHint: { color: C.dim, fontSize: 13, marginTop: 2 },
+    hubCardHint: { color: C.dim, fontSize: 13, lineHeight: 18, fontFamily: F.reg, marginTop: 2 },
     dueBadge: {
       backgroundColor: C.accent,
       borderRadius: R.pill,
@@ -319,7 +310,8 @@ const makeStyles = (C, SHADOW) =>
     },
     dueBadgeText: { color: C.onAccent, fontSize: 13, fontFamily: F.bold },
 
-    progressTrack: { height: 4, backgroundColor: C.card2, borderRadius: 2, marginTop: 6, overflow: 'hidden' },
+    topRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+    progressTrack: { flex: 1, height: 4, backgroundColor: C.card2, borderRadius: 2, overflow: 'hidden' },
     progressFill: { height: 4, borderRadius: 2, backgroundColor: C.accent },
     progress: { color: C.dim, fontSize: 13, textAlign: 'center', marginTop: 8 },
     cardWrap: { flex: 1, marginVertical: 16 },
@@ -346,7 +338,7 @@ const makeStyles = (C, SHADOW) =>
     exampleBox: { marginTop: 24, backgroundColor: C.card2, borderRadius: R.md, padding: 14 },
     example: { color: C.text, fontSize: 15, lineHeight: 22, textAlign: 'center' },
     exampleTr: { color: C.dim, fontSize: 13, marginTop: 6, textAlign: 'center', lineHeight: 19 },
-    answerRow: { flexDirection: 'row', gap: 12, marginBottom: 8 },
+    answerRow: { flexDirection: 'row', gap: 12 },
     answerBtn: { flex: 1, paddingVertical: 16, borderRadius: R.md, alignItems: 'center' },
-    answerText: { color: C.text, fontSize: 17, fontFamily: F.semi },
+    answerText: { color: C.text, fontSize: 16, fontFamily: F.semi, textAlign: 'center' },
   });

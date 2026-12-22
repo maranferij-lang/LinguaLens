@@ -6,6 +6,7 @@
 //
 // expo-blur may not be installed yet, in which case we quietly fall back to a solid background.
 import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from './theme';
 
 let BlurView = null;
@@ -13,12 +14,18 @@ try {
   BlurView = require('expo-blur').BlurView;
 } catch (_) {}
 
-export const BLUR_AVAILABLE = !!BlurView;
-
 // Tab bar height. Screens add it to the bottom of the content so that the last row
 // does not hide under the bar, but still scrolls under it.
 export const TAB_H = 62;
-export const UNDER_TAB = TAB_H + 16;
+const tabBottom = (insets) => Math.max(insets.bottom, 6);
+
+// Space that the bar takes from the bottom edge of the screen, home indicator included
+export function useTabInset() {
+  return TAB_H + tabBottom(useSafeAreaInsets());
+}
+export function useTabBarPadding() {
+  return tabBottom(useSafeAreaInsets());
+}
 
 // The material for the bar. A large surface → stronger blur (the "bigger = thicker" rule).
 export function Material({ children, style, intensity = 42 }) {

@@ -1,125 +1,75 @@
-// Saving words and settings (AsyncStorage)
+// Local storage (AsyncStorage)
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const WORDS_KEY = 'll_words_v1';
-const SETTINGS_KEY = 'll_settings_v1';
-const ACTIVITY_KEY = 'll_activity_v1';
-const ONBOARDED_KEY = 'll_onboarded_v1';
-const STATS_KEY = 'll_stats_v1';
-const SEEN_ACH_KEY = 'll_seen_ach_v1';
-const WOD_KEY = 'll_wod_v1';
+export const KEYS = {
+  words: 'll_words_v1',
+  settings: 'll_settings_v1',
+  activity: 'll_activity_v1',
+  onboarded: 'll_onboarded_v1',
+  stats: 'll_stats_v1',
+  seen: 'll_seen_ach_v1',
+  wod: 'll_wod_v1',
+  user: 'll_user_v1',
+  profilePatch: 'll_profile_patch_v1',
+  sync: 'll_sync_v1', // { uid, since, deleted: { id: time } }
+  usage: 'll_usage_v2',
+  sub: 'll_sub_v2',
+  subTracked: 'll_sub_tracked_v1',
+  events: 'll_events_v1',
+};
 
-// ---- counters for achievements (quizzes, word of the day, etc.) ----
-export async function loadStats() {
+// Keys that could not be read. Writing over them would destroy data that may still be there.
+const unreadable = new Set();
+
+export async function load(key, fallback) {
+  let raw;
   try {
-    const raw = await AsyncStorage.getItem(STATS_KEY);
-    return raw ? JSON.parse(raw) : {};
+    raw = await AsyncStorage.getItem(key);
   } catch (_) {
-    return {};
+    try {
+      raw = await AsyncStorage.getItem(key);
+    } catch (e) {
+      console.warn('storage: cannot read', key, e?.message);
+      unreadable.add(key);
+      return fallback;
+    }
   }
-}
-export async function persistStats(stats) {
+  if (raw == null) return fallback;
   try {
-    await AsyncStorage.setItem(STATS_KEY, JSON.stringify(stats));
-  } catch (_) {}
-}
-
-// ---- achievements already shown (so we do not celebrate twice) ----
-export async function loadSeenAchievements() {
-  try {
-    const raw = await AsyncStorage.getItem(SEEN_ACH_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const v = JSON.parse(raw);
+    if (v == null) return fallback;
+    // the wrong shape is damage as well
+    if (fallback != null && Array.isArray(v) !== Array.isArray(fallback)) throw new Error('shape');
+    return v;
   } catch (_) {
-    return [];
-  }
-}
-export async function persistSeenAchievements(ids) {
-  try {
-    await AsyncStorage.setItem(SEEN_ACH_KEY, JSON.stringify(ids));
-  } catch (_) {}
-}
-
-// ---- cache of the "word of the day" for several days ahead ----
-export async function loadWod() {
-  try {
-    const raw = await AsyncStorage.getItem(WOD_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (_) {
-    return null;
-  }
-}
-export async function persistWod(data) {
-  try {
-    await AsyncStorage.setItem(WOD_KEY, JSON.stringify(data));
-  } catch (_) {}
-}
-
-export async function loadOnboarded() {
-  try {
-    return (await AsyncStorage.getItem(ONBOARDED_KEY)) === '1';
-  } catch (_) {
-    return false;
+    // Damaged: keep the original aside, it may be possible to rescue it by hand
+    await AsyncStorage.setItem(`${key}_broken`, raw).catch(() => {});
+    return fallback;
   }
 }
 
-export async function persistOnboarded() {
+export async function save(key, value) {
+  if (unreadable.has(key)) return;
   try {
-    await AsyncStorage.setItem(ONBOARDED_KEY, '1');
-  } catch (_) {}
-}
-
-// Local date in the format 2026-07-21 (for the streak and the chart)
-export function localDayKey(d = new Date()) {
-  return (
-    d.getFullYear() +
-    '-' +
-    String(d.getMonth() + 1).padStart(2, '0') +
-    '-' +
-    String(d.getDate()).padStart(2, '0')
-  );
-}
-
-export async function loadActivity() {
-  try {
-    const raw = await AsyncStorage.getItem(ACTIVITY_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch (_) {
-    return {};
+    if (value == null) await AsyncStorage.removeItem(key);
+    else await AsyncStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.warn('storage: cannot write', key, e?.message);
   }
 }
 
-export async function persistActivity(activity) {
-  try {
-    await AsyncStorage.setItem(ACTIVITY_KEY, JSON.stringify(activity));
-  } catch (_) {}
-}
+// ---- several accounts on one phone ----
+// Another person signs in: the previous dictionary is put aside under its owner's id
+// and comes back when they return.
+const OWNED = [KEYS.words, KEYS.activity, KEYS.stats, KEYS.seen, KEYS.sync];
 
-export async function loadWords() {
-  try {
-    const raw = await AsyncStorage.getItem(WORDS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch (_) {
-    return [];
+export async function swapOwner(from, to) {
+  const current = await AsyncStorage.multiGet(OWNED);
+  await AsyncStorage.setItem('ll_vault_' + from, JSON.stringify(current));
+  const raw = await AsyncStorage.getItem('ll_vault_' + to);
+  await AsyncStorage.multiRemove(OWNED);
+  if (raw) {
+    await AsyncStorage.multiSet(JSON.parse(raw).filter(([, v]) => v != null));
+    await AsyncStorage.removeItem('ll_vault_' + to);
   }
-}
-
-export async function persistWords(words) {
-  try {
-    await AsyncStorage.setItem(WORDS_KEY, JSON.stringify(words));
-  } catch (_) {}
-}
-
-export async function loadSettings() {
-  try {
-    const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-    return raw ? JSON.parse(raw) : { autoSpeak: true, targetLang: 'en' };
-  } catch (_) {
-    return { autoSpeak: true, targetLang: 'en' };
-  }
-}
-
-export async function persistSettings(settings) {
-  try {
-    await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch (_) {}
 }

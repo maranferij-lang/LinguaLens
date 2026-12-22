@@ -16,10 +16,116 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.marik.lingualens",
       "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
-        "NSCameraUsageDescription": "LinguaLens використовує камеру, щоб розпізнати предмет і показати, як він називається мовою, яку ви вчите.",
-        "ITSAppUsesNonExemptEncryption": false,
-        "CFBundleAllowMixedLocalizations": true
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleAllowMixedLocalizations": true,
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": true
+        }
+      },
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailAddress",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeName",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePhotosorVideos",
+            "NSPrivacyCollectedDataTypeLinked": false,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherUserContent",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+              "NSPrivacyCollectedDataTypePurposeAnalytics"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePurchaseHistory",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeProductInteraction",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAnalytics"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAnalytics"
+            ]
+          }
+        ],
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1",
+              "0A2A.1",
+              "3B52.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "E174.1",
+              "85F4.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "35F9.1"
+            ]
+          }
+        ]
       }
     },
     "android": {
@@ -31,7 +137,10 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -40,7 +149,22 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "LinguaLens використовує камеру, щоб розпізнати предмет і показати, як він називається мовою, яку ви вчите."
+          "cameraPermission": "LinguaLens uses the camera to recognise an object and show what it is called in the language you are learning.",
+          "microphonePermission": "LinguaLens does not record sound. The camera component requires this text.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "LinguaLens does not record sound. The camera component requires this text.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "LinguaLens does not use Face ID. The secure storage component requires this text."
         }
       ],
       [
@@ -57,13 +181,55 @@
           "resizeMode": "contain",
           "backgroundColor": "#FAF8F4",
           "dark": {
+            "image": "./assets/splash-icon-dark.png",
             "backgroundColor": "#151412"
           }
         }
       ],
-      "expo-secure-store",
+      [
+        "expo-localization",
+        {
+          "supportedLocales": [
+            "en",
+            "uk",
+            "de",
+            "es"
+          ]
+        }
+      ],
+      "expo-asset",
       "expo-font",
-      "expo-audio"
-    ]
+      "expo-iap"
+    ],
+    "locales": {
+      "en": {
+        "ios": {
+          "NSCameraUsageDescription": "LinguaLens uses the camera to recognise an object and show what it is called in the language you are learning.",
+          "NSMicrophoneUsageDescription": "LinguaLens does not record sound. The camera component requires this text.",
+          "NSFaceIDUsageDescription": "LinguaLens does not use Face ID. The secure storage component requires this text."
+        }
+      },
+      "uk": {
+        "ios": {
+          "NSCameraUsageDescription": "LinguaLens використовує камеру, щоб розпізнати предмет і показати, як він називається мовою, яку ти вчиш.",
+          "NSMicrophoneUsageDescription": "LinguaLens не записує звук. Цей текст вимагає компонент камери.",
+          "NSFaceIDUsageDescription": "LinguaLens не використовує Face ID. Цей текст вимагає компонент захищеного сховища."
+        }
+      },
+      "de": {
+        "ios": {
+          "NSCameraUsageDescription": "LinguaLens nutzt die Kamera, um einen Gegenstand zu erkennen und dir zu zeigen, wie er in deiner Lernsprache heißt.",
+          "NSMicrophoneUsageDescription": "LinguaLens nimmt keinen Ton auf. Die Kamerakomponente verlangt diesen Text.",
+          "NSFaceIDUsageDescription": "LinguaLens verwendet kein Face ID. Der sichere Speicher verlangt diesen Text."
+        }
+      },
+      "es": {
+        "ios": {
+          "NSCameraUsageDescription": "LinguaLens usa la cámara para reconocer un objeto y mostrarte cómo se llama en el idioma que aprendes.",
+          "NSMicrophoneUsageDescription": "LinguaLens no graba sonido. El componente de la cámara exige este texto.",
+          "NSFaceIDUsageDescription": "LinguaLens no usa Face ID. El almacenamiento seguro exige este texto."
+        }
+      }
+    }
   }
 }

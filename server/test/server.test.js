@@ -1,0 +1,158 @@
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { api, start, stop, signUp, fake, CARD, JPEG, limits } = require('./helpers');
+
+const DEV = (n) => 'device-' + String(n).padStart(12, '0');
+const scan = (o, body = {}) => api('POST', '/scan', { ...o, body: { image: JPEG, lang: 'en', nativeLang: 'uk', ...body } });
+
+before(start);
+after(stop);
+beforeEach(() => {
+  limits.reset();
+  fake.answer = () => CARD;
+  fake.status = 200;
+});
+
+test('sign-up, sign-in and wrong passwords', async () => {
+  const u = await signUp('Anna@Example.com ');
+  assert.equal(u.status, 200);
+  assert.equal(u.user.email, 'anna@example.com');
+  assert.equal(u.user.pass, undefined);
+  assert.equal((await signUp('anna@example.com')).status, 409);
+  const login = (password) => api('POST', '/auth/login', { body: { email: 'anna@example.com', password } });
+  assert.equal((await login('password1')).status, 200);
+  assert.equal((await login('nope')).status, 401);
+  assert.equal((await api('POST', '/auth/login', { body: 'null' })).status, 400);
+  assert.equal((await api('POST', '/auth/register', { body: { email: 'z@z.co', password: 'short' } })).data.error, 'WEAK_PASSWORD');
+});
+
+test('simultaneous sign-ups with one email create one account', async () => {
+  const rs = await Promise.all(Array.from({ length: 5 }, () => signUp('race@example.com')));
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409, 409, 409, 409]);
+});
+
+test('password guessing is stopped per email', async () => {
+  await signUp('victim@example.com');
+  const codes = [];
+  for (let i = 0; i < 12; i++) codes.push((await api('POST', '/auth/login', { body: { email: 'victim@example.com', password: 'bad' + i } })).status);
+  assert.deepEqual(codes.slice(9), [401, 429, 429]);
+});
+
+test('password reset ends old sessions and the code works once', async () => {
+  const u = await signUp('forgot@example.com');
+  assert.equal((await api('POST', '/auth/forgot', { body: { email: 'nobody@example.com' } })).status, 200);
+  const before = fake.mails.length;
+  await api('POST', '/auth/forgot', { body: { email: u.email } });
+  assert.equal(fake.mails.length, before + 1);
+  const code = fake.mails.at(-1).text.match(/\d{6}/)[0];
+  const reset = (c) => api('POST', '/auth/reset', { body: { email: u.email, code: c, password: 'newpassword' } });
+  assert.equal((await reset(code === '000000' ? '000001' : '000000')).data.error, 'BAD_CODE');
+  const ok = await reset(code);
+  assert.equal(ok.status, 200);
+  assert.equal((await reset(code)).data.error, 'BAD_CODE');
+  assert.equal((await api('GET', '/me', { token: u.token })).status, 401);
+  assert.equal((await api('GET', '/me', { token: ok.data.token })).status, 200);
+});
+
+test('a reset code dies after five wrong tries', async () => {
+  const u = await signUp();
+  await api('POST', '/auth/forgot', { body: { email: u.email } });
+  const code = fake.mails.at(-1).text.match(/\d{6}/)[0];
+  const wrong = code === '111111' ? '222222' : '111111';
+  for (let i = 0; i < 5; i++) await api('POST', '/auth/reset', { body: { email: u.email, code: wrong, password: 'newpassword' } });
+  assert.equal((await api('POST', '/auth/reset', { body: { email: u.email, code, password: 'newpassword' } })).status, 400);
+});
+
+test('scan returns a card and counts the free quota', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  for (const left of [4, 3, 2, 1, 0]) {
+    const r = await scan({ device: DEV(1) }, { day });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.scansLeft, left);
+    assert.equal(r.data.word, 'mug');
+  }
+  const calls = fake.aiCalls;
+  const denied = await scan({ device: DEV(1) }, { day });
+  assert.deepEqual([denied.status, denied.data.error], [402, 'SCAN_LIMIT']);
+  assert.equal(fake.aiCalls, calls, 'a refused scan must not cost an AI call');
+  assert.equal((await scan({ device: DEV(2) })).status, 200);
+});
+
+test('parallel scans cannot slip past the quota', async () => {
+  const rs = await Promise.all(Array.from({ length: 12 }, () => scan({ device: DEV(3) })));
+  assert.equal(rs.filter((r) => r.status === 200).length, 5);
+});
+
+test('an invented date does not give a fresh quota', async () => {
+  for (let i = 0; i < 5; i++) await scan({ device: DEV(4) });
+  assert.equal((await scan({ device: DEV(4) }, { day: '2031-01-01' })).status, 402);
+});
+
+test('failed and empty scans are not charged', async () => {
+  fake.answer = () => ({ word: 'Unknown' });
+  for (let i = 0; i < 7; i++) assert.equal((await scan({ device: DEV(5) })).status, 422);
+  fake.status = 400;
+  assert.equal((await scan({ device: DEV(5) })).status, 502);
+  fake.status = 200;
+  fake.answer = () => CARD;
+  assert.equal((await scan({ device: DEV(5) })).data.scansLeft, 4);
+});
+
+test('scan access and input checks', async () => {
+  assert.equal((await scan({ device: DEV(6), app: '' })).status, 401);
+  assert.equal((await scan({})).status, 401);
+  assert.equal((await scan({ device: DEV(6), token: 'broken.token' })).data.error, 'UNAUTHORIZED');
+  assert.equal((await scan({ device: DEV(6) }, { image: 'hello' })).data.error, 'BAD_IMAGE');
+  const big = await scan({ device: DEV(6) }, { image: '/9j/' + 'A'.repeat(5 * 1024 * 1024) });
+  assert.deepEqual([big.status, big.data.error], [413, 'TOO_LARGE']);
+});
+
+test('strange model answers never reach the app', async () => {
+  fake.answer = () => ({ ...CARD, ipa: { a: 1 }, example: ['x'], box: [1, 2], outline: 'zzz' });
+  const r = await scan({ device: DEV(7) });
+  assert.deepEqual([r.data.ipa, r.data.example, r.data.box, r.data.outline], ['', '', null, null]);
+  fake.answer = () => ({ word: { x: 1 } });
+  assert.equal((await scan({ device: DEV(7) })).status, 502);
+});
+
+test('word of the day follows the local date, for guests too', async () => {
+  const from = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const r = await api('GET', `/word-of-day?days=3&lang=de&native=uk&from=${from}`, { device: DEV(8) });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.words.length, 3);
+  assert.equal(r.data.words[0].date, from);
+  assert.equal(new Set(r.data.words.map((w) => w.source)).size, 3);
+  const calls = fake.aiCalls;
+  await api('GET', `/word-of-day?days=3&lang=de&native=uk&from=${from}`, { device: DEV(8) });
+  assert.equal(fake.aiCalls, calls, 'translations are cached');
+  fake.status = 400;
+  assert.equal((await api('GET', '/word-of-day?days=2&lang=fr&native=pl', { device: DEV(9) })).status, 503);
+});
+
+test('profile and complete account deletion', async () => {
+  const u = await signUp();
+  const p = await api('PATCH', '/me', { token: u.token, body: { name: 'New', avatar: 'think' } });
+  assert.deepEqual([p.data.user.name, p.data.user.avatar], ['New', 'think']);
+  await api('POST', '/sync', { token: u.token, body: { words: [{ id: 'a1', word: 'mug', updatedAt: 5 }] } });
+  assert.equal((await api('DELETE', '/me', { token: u.token })).status, 200);
+  assert.equal((await api('GET', '/me', { token: u.token })).status, 401);
+  const db = JSON.stringify(require('../store').list ? await collect() : '');
+  assert.ok(!db.includes(u.user.id) && !db.includes(u.email));
+  assert.equal((await signUp(u.email)).status, 200, 'the email is free again');
+});
+async function collect() {
+  const store = require('../store');
+  const out = [];
+  for (const c of ['users', 'emails', 'vault', 'subs', 'resets']) for await (const d of store.list(c)) out.push(d);
+  return out;
+}
+
+test('legal pages, admin access, unknown routes', async () => {
+  const p = await api('GET', '/privacy?lang=uk');
+  assert.match(p.data, /Політика приватності/);
+  assert.match((await api('GET', '/support')).data, /help@example\.com/);
+  assert.match((await api('GET', '/terms')).data, /auto-renewing/);
+  assert.equal((await api('GET', '/admin/kpi')).status, 401);
+  for (const u of ['/constructor', '/__proto__', '/nope', '//']) assert.equal((await api('GET', u)).status, 404);
+  assert.equal((await api('GET', '/health?x=1')).status, 200);
+});

@@ -1,14 +1,15 @@
 import { registerRootComponent } from 'expo';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 
 import App from './App';
 import ErrorBoundary from './src/ErrorBoundary';
-import { SafeAreaProvider } from './src/SafeArea';
+import { catchGlobalErrors } from './src/track';
 
-// The error boundary wraps the whole app: a crash in any screen will show
-// a clear message instead of a white screen.
+catchGlobalErrors();
+
 function Root() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ErrorBoundary>
         <App />
       </ErrorBoundary>

@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { flagFor, speak } from './speech';
+import { flagFor, nameFor } from './langs.js';
+import { speak } from './speech';
 import { IcSearch, IcSpeaker } from './icons';
 import { MascotBob } from './Mascot';
 import { Sticker } from './Sticker';
 import { FadeIn, GradBtn, Press } from './ui';
-import { UNDER_TAB } from './Chrome';
+import { useTabInset } from './Chrome';
 import { layoutNext } from './motion';
 import { F, R, type, useTheme } from './theme';
 
@@ -13,15 +14,18 @@ export default function DictionaryScreen({ words, onDelete, onScan, t }) {
   const { C, SHADOW_SM } = useTheme();
   const s = useMemo(() => makeStyles(C, SHADOW_SM), [C]);
 
+  const tab = useTabInset();
   const [query, setQuery] = useState('');
   const [openId, setOpenId] = useState(null);
   const [langFilter, setLangFilter] = useState(null);
 
   const langsPresent = [...new Set(words.map((w) => w.lang || 'en'))];
+  // The last word of the chosen language may be deleted: then the filter is no longer valid
+  const filter = langsPresent.length > 1 && langsPresent.includes(langFilter) ? langFilter : null;
 
   const q = query.trim().toLowerCase();
   const filtered = words
-    .filter((w) => !langFilter || (w.lang || 'en') === langFilter)
+    .filter((w) => !filter || (w.lang || 'en') === filter)
     .filter(
       (w) =>
         !q ||
@@ -44,7 +48,7 @@ export default function DictionaryScreen({ words, onDelete, onScan, t }) {
 
   if (!words.length) {
     return (
-      <View style={s.empty}>
+      <View style={[s.empty, { paddingBottom: tab }]}>
         <FadeIn style={{ alignItems: 'center', alignSelf: 'stretch' }}>
           <MascotBob pose="think" size={190} />
           <Text style={s.emptyTitle}>{t('dictEmptyTitle')}</Text>
@@ -74,21 +78,28 @@ export default function DictionaryScreen({ words, onDelete, onScan, t }) {
           placeholderTextColor={C.faint}
           value={query}
           onChangeText={setQuery}
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          returnKeyType="search"
+          accessibilityLabel={t('search')}
         />
       </View>
       {langsPresent.length > 1 ? (
         <View style={s.filterRow}>
           <Pressable
-            style={[s.filterChip, !langFilter && s.filterChipActive]}
+            style={[s.filterChip, !filter && s.filterChipActive]}
             onPress={() => setLangFilter(null)}
+            accessibilityState={{ selected: !filter }}
           >
-            <Text style={[s.filterText, !langFilter && { color: C.text }]}>{t('all')}</Text>
+            <Text style={[s.filterText, !filter && { color: C.text }]}>{t('all')}</Text>
           </Pressable>
           {langsPresent.map((l) => (
             <Pressable
               key={l}
-              style={[s.filterChip, langFilter === l && s.filterChipActive]}
-              onPress={() => setLangFilter(langFilter === l ? null : l)}
+              style={[s.filterChip, filter === l && s.filterChipActive]}
+              onPress={() => setLangFilter(filter === l ? null : l)}
+              accessibilityLabel={nameFor(l)}
+              accessibilityState={{ selected: filter === l }}
             >
               <Text style={s.filterText}>{flagFor(l)}</Text>
             </Pressable>
@@ -98,20 +109,23 @@ export default function DictionaryScreen({ words, onDelete, onScan, t }) {
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingBottom: UNDER_TAB + 8 }}
+        contentContainerStyle={{ paddingBottom: tab + 16 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        ListEmptyComponent={<Text style={s.nothing}>{t('nothingFound')}</Text>}
         renderItem={({ item }) => {
           const open = openId === item.id;
           return (
-            <Pressable style={s.card} onPress={() => toggle(item.id)}>
+            <Pressable style={s.card} onPress={() => toggle(item.id)} accessibilityState={{ expanded: open }}>
               <View style={s.rowTop}>
-                <Sticker uri={item.photo} outline={item.outline} box={item.box} size={48} />
+                <Sticker word={item} size={48} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.word}>
                     {item.word} <Text style={{ fontSize: 13 }}>{flagFor(item.lang || 'en')}</Text>
                   </Text>
                   <Text style={s.translation}>{item.translation}</Text>
                 </View>
-                <Press style={s.speakBtn} onPress={() => speak(item.word, item.lang)}>
+                <Press style={s.speakBtn} onPress={() => speak(item.word, item.lang)} accessibilityLabel={`${t('listen')}: ${item.word}`}>
                   <IcSpeaker size={18} color={C.accent} />
                 </Press>
               </View>
@@ -130,7 +144,7 @@ export default function DictionaryScreen({ words, onDelete, onScan, t }) {
                       <Text style={s.exampleTr}>{item.exampleTranslation}</Text>
                     </Pressable>
                   ) : null}
-                  <Pressable style={s.deleteBtn} onPress={() => confirmDelete(item)}>
+                  <Pressable style={s.deleteBtn} hitSlop={8} onPress={() => confirmDelete(item)} accessibilityRole="button">
                     <Text style={s.deleteText}>{t('delete')}</Text>
                   </Pressable>
                 </View>
@@ -184,8 +198,9 @@ const makeStyles = (C, SHADOW_SM) =>
       ...SHADOW_SM,
     },
     rowTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    nothing: { color: C.dim, fontSize: 15, fontFamily: F.reg, textAlign: 'center', marginTop: 30 },
     word: { color: C.text, fontSize: 17, letterSpacing: -0.1, fontFamily: F.semi },
-    translation: { color: C.dim, fontSize: 14, marginTop: 2 },
+    translation: { color: C.dim, fontSize: 14, fontFamily: F.reg, marginTop: 2 },
     speakBtn: {
       backgroundColor: C.card2,
       width: 38,
@@ -208,7 +223,6 @@ const makeStyles = (C, SHADOW_SM) =>
     deleteBtn: { alignSelf: 'flex-start', marginTop: 4 },
     deleteText: { color: C.red, fontSize: 14, fontFamily: F.semi },
     empty: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 34 },
-    emptyImg: { width: 160, height: 160, borderRadius: R.lg, marginBottom: 6, opacity: 0.9 },
     emptyTitle: { color: C.text, fontSize: 20, letterSpacing: -0.12, fontFamily: F.bold, marginTop: 12 },
     emptyText: { color: C.dim, fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 21 },
   });

@@ -80,24 +80,13 @@ function shuffledFor(seed) {
   return a;
 }
 
-// Day number since the epoch (UTC): the same for all of the user's devices
-function dayIndex(date = new Date()) {
-  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
-}
-
-// The word for a specific day. No repeats until the list runs out.
-function wordForDay(seed, dayOffset = 0) {
+// The word for a calendar day ('2026-07-21'). No repeats until the list runs out.
+// The day is the user's own, not the server's: Cloud Run lives in UTC, and by its clock
+// "today" in Kyiv started two hours late and in Los Angeles eight hours early.
+function wordForDay(seed, day) {
   const list = shuffledFor(seed);
-  const idx = (dayIndex() + dayOffset) % list.length;
-  return list[idx < 0 ? idx + list.length : idx];
+  const n = Math.floor(Date.parse(day) / 86400000);
+  return list[((n % list.length) + list.length) % list.length];
 }
 
-function dateKey(dayOffset = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() + dayOffset);
-  return (
-    d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
-  );
-}
-
-module.exports = { WORDS, wordForDay, dayIndex, dateKey, shuffledFor };
+module.exports = { WORDS, wordForDay, shuffledFor };

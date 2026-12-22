@@ -7,6 +7,7 @@
 //   • it does not appear from scale(0): in the real world nothing arises from nothing.
 import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DUR, EASE, SPRING, travel } from './motion';
 import { Mascot } from './Mascot';
 import { AchIcon } from './AchIcons';
@@ -16,6 +17,7 @@ const OFF = 150; // how far the toast hides above the top edge
 
 export default function AchievementToast({ achievement, onHide, t }) {
   const { C, SHADOW_LG } = useTheme();
+  const insets = useSafeAreaInsets();
   const a = useRef(new Animated.Value(0)).current; // 0 = hidden, 1 = in place
   const timer = useRef(null);
   const leaving = useRef(false);
@@ -51,7 +53,7 @@ export default function AchievementToast({ achievement, onHide, t }) {
   ];
 
   return (
-    <Animated.View style={[styles.wrap, { opacity: a, transform }]} pointerEvents="box-none">
+    <Animated.View style={[styles.wrap, { top: insets.top + 8, opacity: a, transform }]} pointerEvents="box-none">
       <Pressable onPress={hide} accessibilityRole="button">
         <View style={[styles.card, { backgroundColor: C.card }, SHADOW_LG]}>
           <View style={[styles.iconWrap, { backgroundColor: C.accentSoft }]}>
@@ -71,7 +73,7 @@ export default function AchievementToast({ achievement, onHide, t }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', top: 8, left: 14, right: 14, zIndex: 100 },
+  wrap: { position: 'absolute', left: 14, right: 14, zIndex: 100 },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -86,6 +88,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  icon: { fontSize: 24 },
   title: { ...type(16, F.bold, { noLead: true }), marginTop: 3 },
 });

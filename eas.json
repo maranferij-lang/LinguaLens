@@ -1,24 +1,21 @@
 {
   "cli": {
-    "version": ">= 12.0.0",
+    "version": ">= 16.0.0",
     "appVersionSource": "remote"
   },
   "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal",
-      "ios": { "simulator": false }
-    },
     "preview": {
       "distribution": "internal",
-      "ios": { "simulator": false },
-      "channel": "preview"
+      "environment": "preview",
+      "env": {
+        "APP_VARIANT": "preview"
+      }
     },
     "production": {
       "autoIncrement": true,
-      "channel": "production",
-      "ios": {
-        "resourceClass": "m-medium"
+      "environment": "production",
+      "env": {
+        "APP_VARIANT": "production"
       }
     }
   },
@@ -26,8 +23,8 @@
     "production": {
       "ios": {
         "appleId": "maranferij@gmail.com",
-        "ascAppId": "ЗАПОВНИТИ_ПІСЛЯ_СТВОРЕННЯ_ЗАПИСУ_В_APP_STORE_CONNECT",
-        "appleTeamId": "ЗАПОВНИТИ_TEAM_ID_З_developer.apple.com"
+        "ascAppId": "FILL_IN_APP_STORE_CONNECT_APP_ID",
+        "appleTeamId": "FILL_IN_APPLE_TEAM_ID"
       }
     }
   }

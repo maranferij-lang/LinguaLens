@@ -1,151 +1,99 @@
-// Network layer: recognition, authorization, word of the day.
-// AI keys live ONLY on the server.
-import Constants from 'expo-constants';
+// Network layer. AI keys live ONLY on the server.
+//
+// Every failure becomes an Error whose `code` is either from the server (SCAN_LIMIT, EMAIL_TAKEN, ...)
+// or one of ours: OFFLINE, TIMEOUT, HTTP_<status>.
+import { APP_TOKEN, SERVER_URL } from './config';
+import { localDayKey } from './dates.js';
 
-// ── Server address ──────────────────────────────────────────────────────────
-// RELEASE: the public https URL from Cloud Run. This is the one that goes to the App Store.
-const PRODUCTION_URL = 'https://lingualens-server-xxxxx-lm.a.run.app';
+let token = '';
+let device = '';
+let onSessionDead = null;
 
-// DEVELOPMENT: you do NOT need to type the address by hand. Metro already knows the computer's IP:
-// we take it from hostUri (it is 192.168.x.x:8081 there) and swap the port for the server one.
-// This removes the most common cause of "the scan does not work": the IP changed after
-// reconnecting to Wi-Fi, and the old one stayed in the code.
-const DEV_PORT = 3000;
+export const setSessionToken = (t) => { token = t || ''; };
+export const setDeviceId = (id) => { device = id; };
+export const setSessionDeadHandler = (fn) => { onSessionDead = fn; };
 
-function devServerUrl() {
-  const host =
-    Constants.expoConfig?.hostUri ||
-    Constants.expoGoConfig?.debuggerHost ||
-    Constants.manifest2?.extra?.expoGo?.debuggerHost ||
-    '';
-  const ip = String(host).split(':')[0];
-  // the tunnel (exp.direct) does not give access to the local server: it needs
-  // either a real LAN or an already deployed cloud server
-  if (!ip || ip.includes('exp.direct') || ip === 'localhost') return null;
-  return `http://${ip}:${DEV_PORT}`;
-}
+const fail = (code, status) => Object.assign(new Error(code), { code, status });
 
-export const SERVER_URL =
-  typeof __DEV__ !== 'undefined' && __DEV__ ? devServerUrl() || PRODUCTION_URL : PRODUCTION_URL;
-
-// Whether the address was detected automatically: shown in diagnostics
-export const SERVER_AUTO = typeof __DEV__ !== 'undefined' && __DEV__ && !!devServerUrl();
-
-// The app's shared secret (see DEPLOY.md). Locally it can be left empty.
-export const APP_TOKEN = '';
-
-// The user's session token: set after sign-in (see auth.js)
-let sessionToken = '';
-export function setSessionToken(t) {
-  sessionToken = t || '';
-}
-
-function headers(extra) {
-  return {
-    'content-type': 'application/json',
-    ...(APP_TOKEN ? { 'x-app-token': APP_TOKEN } : {}),
-    ...(sessionToken ? { authorization: 'Bearer ' + sessionToken } : {}),
-    ...extra,
-  };
-}
-
-async function request(path, { method = 'GET', body, timeout = 20000 } = {}) {
+export async function request(path, { method = 'GET', body, timeout = 20000 } = {}) {
+  if (!SERVER_URL) throw fail('OFFLINE');
+  const sentToken = token;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
-  let res;
   try {
-    res = await fetch(SERVER_URL + path, {
+    const res = await fetch(SERVER_URL + path, {
       method,
       signal: controller.signal,
-      headers: headers(),
+      headers: {
+        'content-type': 'application/json',
+        'x-device-id': device,
+        ...(APP_TOKEN ? { 'x-app-token': APP_TOKEN } : {}),
+        ...(sentToken ? { authorization: 'Bearer ' + sentToken } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
-  } catch (e) {
-    clearTimeout(timer);
-    if (e.name === 'AbortError') throw new Error('TIMEOUT');
-    throw new Error('OFFLINE');
-  }
-  clearTimeout(timer);
+    // The timer covers the body too: a connection may hang in the middle of an answer
+    const data = await res.json().catch(() => null);
+    if (controller.signal.aborted) throw fail('TIMEOUT');
+    if (res.ok && data) return data;
 
-  let data = null;
-  try {
-    data = await res.json();
-  } catch (_) {}
-  if (!res.ok) {
-    const err = new Error(data?.error || 'HTTP_' + res.status);
-    err.status = res.status;
-    err.code = data?.error;
+    const err = fail(data?.error || 'HTTP_' + res.status, res.status);
+    // Only for the session that made the request: a late answer must not end a new one
+    if (err.code === 'UNAUTHORIZED' && sentToken && sentToken === token) onSessionDead?.();
     throw err;
+  } catch (e) {
+    if (e.code) throw e;
+    throw fail(controller.signal.aborted ? 'TIMEOUT' : 'OFFLINE');
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
 // ---------- RECOGNITION ----------
-// Healthy recognition takes 1.5-2 s. If it did not finish in 25, something is wrong,
-// and it is better to say so honestly than to keep the person in front of a dead screen
-// for a whole minute.
-const SCAN_TIMEOUT = 25000;
-
-export async function recognizeImage(base64Jpeg, lang = 'en', nativeLang = 'uk') {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SCAN_TIMEOUT);
-
-  let res;
-  try {
-    res = await fetch(SERVER_URL + '/scan', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: headers(),
-      body: JSON.stringify({ image: base64Jpeg, lang, nativeLang }),
-    });
-  } catch (e) {
-    clearTimeout(timer);
-    if (e.name === 'AbortError') throw new Error('SCAN_TIMEOUT');
-    throw new Error('SCAN_OFFLINE');
-  }
-  clearTimeout(timer);
-
-  let data = null;
-  try {
-    data = await res.json();
-  } catch (_) {}
-
-  if (res.status === 429) throw new Error('SCAN_RATE');
-  if (res.status === 401) throw new Error('SCAN_AUTH');
-  if (!res.ok) throw new Error('SCAN_SERVER');
-  if (!data || !data.word) throw new Error('SCAN_EMPTY');
-
+// Healthy recognition takes 1.5-3 s. The server gives up after 22, we wait a little longer
+// so that its answer still arrives.
+export async function recognizeImage(image, lang, nativeLang) {
+  const d = await request('/scan', {
+    method: 'POST',
+    body: { image, lang, nativeLang, day: localDayKey() },
+    timeout: 28000,
+  });
   return {
-    word: data.word,
-    ipa: data.ipa || '',
-    translation: data.translation || '',
-    example: data.example || '',
-    exampleTranslation: data.example_translation || '',
-    box: Array.isArray(data.box) && data.box.length === 4 ? data.box : null,
-    outline: Array.isArray(data.outline) && data.outline.length >= 6 ? data.outline : null,
+    left: d.scansLeft,
+    card: {
+      word: d.word,
+      ipa: d.ipa || '',
+      translation: d.translation || '',
+      example: d.example || '',
+      exampleTranslation: d.example_translation || '',
+      box: d.box || null,
+      outline: d.outline || null,
+      lang,
+      nativeLang,
+    },
   };
 }
 
-// ---------- AUTHORIZATION ----------
-export function apiRegister(email, password, name) {
-  return request('/auth/register', { method: 'POST', body: { email, password, name } });
-}
-export function apiLogin(email, password) {
-  return request('/auth/login', { method: 'POST', body: { email, password } });
-}
-export function apiMe() {
-  return request('/me');
-}
-export function apiUpdateProfile(patch) {
-  return request('/me', { method: 'PATCH', body: patch });
-}
+// ---------- ACCOUNT ----------
+const post = (path, body, timeout) => request(path, { method: 'POST', body, timeout });
 
-// ---------- WORD OF THE DAY ----------
-export function apiWordOfDay(days, lang, native) {
-  return request(`/word-of-day?days=${days}&lang=${lang}&native=${native}`, { timeout: 45000 });
-}
+export const apiRegister = (email, password, name) => post('/auth/register', { email, password, name });
+export const apiLogin = (email, password) => post('/auth/login', { email, password });
+export const apiForgot = (email, lang) => post('/auth/forgot', { email, lang });
+export const apiReset = (email, code, password) => post('/auth/reset', { email, code, password });
+export const apiMe = () => request('/me');
+export const apiUpdateProfile = (patch) => request('/me', { method: 'PATCH', body: patch });
+export const apiDeleteAccount = () => request('/me', { method: 'DELETE', timeout: 40000 });
 
-// ---------- CONNECTION CHECK ----------
+// ---------- DATA ----------
+export const apiSync = (payload) => post('/sync', payload, 40000);
+export const apiSubscription = () => request('/subscription');
+export const apiSubmitPurchases = (transactions) => post('/subscription', { transactions });
+export const apiEvents = (body) => post('/events', body);
+export const apiWordOfDay = (days, lang, native) =>
+  request(`/word-of-day?days=${days}&lang=${lang}&native=${native}&from=${localDayKey()}`, { timeout: 45000 });
+
+// ---------- CONNECTION CHECK (development only) ----------
 export async function checkServer() {
   try {
     const d = await request('/health', { timeout: 6000 });

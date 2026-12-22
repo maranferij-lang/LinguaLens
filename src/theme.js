@@ -71,7 +71,6 @@ function tint(hex, a) {
 export const THEME_DEFS = [
   {
     key: 'light',
-    name: 'Світла',
     dark: false,
     bg: '#FAF8F4',
     card: '#FFFFFF',
@@ -80,7 +79,6 @@ export const THEME_DEFS = [
   },
   {
     key: 'dark',
-    name: 'Темна',
     dark: true,
     bg: '#151412',
     card: '#201F1C',
@@ -145,7 +143,6 @@ function buildTheme(def) {
 
   return {
     key: def.key,
-    name: def.name,
     isDark: dark,
     C: c,
     R,

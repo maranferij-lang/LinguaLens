@@ -1,106 +1,82 @@
-// Client-side authorization: session storage, sign in / sign up / sign out.
-// The token lives in SecureStore (the protected iOS storage), the profile is in AsyncStorage.
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { apiLogin, apiMe, apiRegister, apiUpdateProfile, setSessionToken } from './api';
-
-// SecureStore = Keychain on iOS. If the package is not installed yet (`npx expo install
-// expo-secure-store`), we do not crash but temporarily keep the token in AsyncStorage.
-let SecureStore;
-try {
-  SecureStore = require('expo-secure-store');
-  if (typeof SecureStore.getItemAsync !== 'function') throw new Error('no api');
-} catch (_) {
-  SecureStore = {
-    getItemAsync: (k) => AsyncStorage.getItem('sec_' + k),
-    setItemAsync: (k, v) => AsyncStorage.setItem('sec_' + k, v),
-    deleteItemAsync: (k) => AsyncStorage.removeItem('sec_' + k),
-  };
-}
+// Client-side account: session storage, sign in / up / out, password reset, deletion.
+// The token lives in the Keychain, the profile in AsyncStorage.
+import {
+  apiDeleteAccount, apiLogin, apiMe, apiRegister, apiReset, apiUpdateProfile, setSessionToken,
+} from './api';
+import { secureGet, secureSet } from './secure';
+import { KEYS, load, save } from './storage';
 
 const TOKEN_KEY = 'll_token';
-const USER_KEY = 'll_user_v1';
 
-export async function loadSession() {
-  let token = '';
-  try {
-    token = (await SecureStore.getItemAsync(TOKEN_KEY)) || '';
-  } catch (_) {}
-  let user = null;
-  try {
-    const raw = await AsyncStorage.getItem(USER_KEY);
-    user = raw ? JSON.parse(raw) : null;
-  } catch (_) {}
+// Grows with every sign-in and sign-out. A request started in one session
+// must not write its answer into the next one.
+let session = 0;
+
+// firstLaunch: the Keychain survives uninstalling the app on iOS and everything else does not.
+// A new installation starts signed out, otherwise a new owner of the phone gets a stranger's account.
+export async function loadSession(firstLaunch) {
+  if (firstLaunch) await secureSet(TOKEN_KEY, '');
+  const token = firstLaunch ? '' : await secureGet(TOKEN_KEY);
   setSessionToken(token);
-  return { token, user };
+  // A profile without a token is not an account
+  return { token, user: token ? await load(KEYS.user, null) : null };
 }
 
-async function saveSession(token, user) {
+async function setSession(token, user) {
+  session++;
   setSessionToken(token);
-  try {
-    if (token) await SecureStore.setItemAsync(TOKEN_KEY, token);
-    else await SecureStore.deleteItemAsync(TOKEN_KEY);
-  } catch (_) {}
-  try {
-    if (user) await AsyncStorage.setItem(USER_KEY, JSON.stringify(user));
-    else await AsyncStorage.removeItem(USER_KEY);
-  } catch (_) {}
+  await Promise.all([secureSet(TOKEN_KEY, token), save(KEYS.user, user), save(KEYS.profilePatch, null)]);
 }
 
-// Turns technical error codes into understandable messages
-export function authErrorText(err, t) {
-  const code = err?.code || err?.message || '';
-  const map = {
-    INVALID_EMAIL: 'errInvalidEmail',
-    WEAK_PASSWORD: 'errWeakPassword',
-    EMAIL_TAKEN: 'errEmailTaken',
-    BAD_CREDENTIALS: 'errBadCredentials',
-    TOO_MANY_ATTEMPTS: 'errTooMany',
-    OFFLINE: 'errOffline',
-    TIMEOUT: 'errTimeout',
-  };
-  return t(map[code] || 'errGeneric');
-}
-
-export async function register(email, password, name) {
-  const d = await apiRegister(email, password, name);
-  await saveSession(d.token, d.user);
+const enter = async (d) => {
+  await setSession(d.token, d.user);
   return d.user;
+};
+
+export const register = async (email, password, name) => enter(await apiRegister(email, password, name));
+export const login = async (email, password) => enter(await apiLogin(email, password));
+export const resetPassword = async (email, code, password) => enter(await apiReset(email, code, password));
+export const logout = () => setSession('', null);
+
+export async function deleteAccount() {
+  await apiDeleteAccount();
+  await logout();
 }
 
-export async function login(email, password) {
-  const d = await apiLogin(email, password);
-  await saveSession(d.token, d.user);
-  return d.user;
+// The change shows up immediately and reaches the server when there is a connection
+export async function updateProfile(patch, user) {
+  const optimistic = { ...user, ...patch };
+  const pending = { ...(await load(KEYS.profilePatch, {})), ...patch };
+  await Promise.all([save(KEYS.user, optimistic), save(KEYS.profilePatch, pending)]);
+  return (await refreshUser()) || optimistic;
 }
 
-export async function logout() {
-  await saveSession('', null);
-}
-
-// Update the profile (name / avatar), both locally and on the server
-export async function updateProfile(patch, currentUser) {
-  const optimistic = { ...currentUser, ...patch };
-  await AsyncStorage.setItem(USER_KEY, JSON.stringify(optimistic)).catch(() => {});
-  try {
-    const d = await apiUpdateProfile(patch);
-    await AsyncStorage.setItem(USER_KEY, JSON.stringify(d.user)).catch(() => {});
-    return d.user;
-  } catch (_) {
-    return optimistic; // offline: keep the local change
-  }
-}
-
-// Check whether the session is still alive (quietly, with no errors shown to the user)
+// Returns the fresh profile, or undefined if it could not be checked.
+// A dead session is reported by api.js (setSessionDeadHandler).
 export async function refreshUser() {
+  const mine = session;
   try {
-    const d = await apiMe();
-    await AsyncStorage.setItem(USER_KEY, JSON.stringify(d.user)).catch(() => {});
-    return d.user;
-  } catch (e) {
-    if (e?.status === 401) {
-      await saveSession('', null);
-      return null;
-    }
-    return undefined; // offline: leave things as they were
+    const patch = await load(KEYS.profilePatch, null);
+    const { user } = patch ? await apiUpdateProfile(patch) : await apiMe();
+    if (mine !== session) return undefined;
+    const later = await load(KEYS.profilePatch, null);
+    if (JSON.stringify(later) !== JSON.stringify(patch)) return undefined; // changed again meanwhile
+    await Promise.all([save(KEYS.user, user), patch ? save(KEYS.profilePatch, null) : null]);
+    return user;
+  } catch (_) {
+    return undefined;
   }
 }
+
+const ERRORS = {
+  INVALID_EMAIL: 'errInvalidEmail',
+  WEAK_PASSWORD: 'errWeakPassword',
+  EMAIL_TAKEN: 'errEmailTaken',
+  BAD_CREDENTIALS: 'errBadCredentials',
+  BAD_CODE: 'errBadCode',
+  MAIL_OFF: 'errMailOff',
+  TOO_MANY_ATTEMPTS: 'errTooMany',
+  OFFLINE: 'errOffline',
+  TIMEOUT: 'errTimeout',
+};
+export const authErrorText = (err, t) => t(ERRORS[err?.code] || 'errGeneric');

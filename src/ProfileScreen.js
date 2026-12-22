@@ -1,65 +1,48 @@
 // Profile: Lingo avatar, level, streak, statistics, chart, achievements.
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { localDayKey } from './storage';
-import { flagFor, nameFor } from './speech';
-import { evaluate, computeMetrics, levelFromWords, unlockedCount } from './achievements';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DAY, localDayKey } from './dates.js';
+import { flagFor, nameFor } from './langs.js';
+import { computeMetrics, levelFromWords, unlockedCount } from './achievements';
 import { IcCheck, IcFlame } from './icons';
 import { Mascot, MascotBob } from './Mascot';
 import { AchIcon } from './AchIcons';
-import { Bar, FadeIn, Glass, GradBtn } from './ui';
-import { UNDER_TAB } from './Chrome';
+import { Bar, FadeIn, Glass, GradBtn, Press } from './ui';
+import { useTabInset } from './Chrome';
 import { layoutNext } from './motion';
 import { F, R, useTheme } from './theme';
 
-const WEEK = 7 * 24 * 60 * 60 * 1000;
+const WEEK = 7 * DAY;
 const AVATARS = ['wave', 'celebrate', 'think', 'encourage'];
 
-function computeStreak(activeDays) {
-  let streak = 0;
-  const d = new Date();
-  if (!activeDays.has(localDayKey(d))) d.setDate(d.getDate() - 1);
-  while (activeDays.has(localDayKey(d))) {
-    streak++;
-    d.setDate(d.getDate() - 1);
-  }
-  return streak;
-}
-
-export default function ProfileScreen({ words, activity, stats, user, onUpdateUser, t }) {
+export default function ProfileScreen({ words, activity, stats, streak, achievements, now, user, onUpdateUser, onSignIn, t }) {
   const { C, SHADOW } = useTheme();
   const s = useMemo(() => makeStyles(C), [C]);
 
   const [tab, setTab] = useState('stats'); // stats | achievements
   const [editing, setEditing] = useState(false);
-  const [draftName, setDraftName] = useState(user?.name || '');
+  const [draftName, setDraftName] = useState('');
+  const [draftAvatar, setDraftAvatar] = useState('wave');
+  const tabInset = useTabInset();
+  const insets = useSafeAreaInsets();
 
-  const activeDays = new Set([
-    ...Object.keys(activity),
-    ...words.map((w) => localDayKey(new Date(w.addedAt || 0))),
-  ]);
-  activeDays.delete(localDayKey(new Date(0)));
-
-  const streak = computeStreak(activeDays);
-  const weekWords = words.filter((w) => Date.now() - (w.addedAt || 0) < WEEK).length;
-  const reviews = words.reduce((sum, w) => sum + (w.srs?.reps || 0), 0);
-
-  const metrics = computeMetrics({ words, activity, stats, streak });
-  const achievements = evaluate(metrics);
+  const weekWords = words.filter((w) => now - (w.addedAt || 0) < WEEK).length;
+  const reviews = computeMetrics({ words, stats }).reviews;
   const unlocked = unlockedCount(achievements);
   const lvl = levelFromWords(words.length);
 
   // 7-day chart
   const days = [];
   for (let i = 6; i >= 0; i--) {
-    const d = new Date();
+    const d = new Date(now);
     d.setDate(d.getDate() - i);
     const key = localDayKey(d);
     days.push({ key, dow: d.getDay(), value: activity[key] || 0 });
   }
   const maxVal = Math.max(1, ...days.map((d) => d.value));
-  const DAY_LETTERS = (t('dowLetters') || 'SMTWTFS').split(''); // Sunday → Saturday
+  const DAY_LETTERS = [...t('dowLetters')]; // Sunday → Saturday
 
   const byLang = {};
   for (const w of words) {
@@ -75,34 +58,42 @@ export default function ProfileScreen({ words, activity, stats, user, onUpdateUs
     setTab(next);
   }
 
-  function pickAvatar(pose) {
-    Haptics.selectionAsync();
-    onUpdateUser({ avatar: pose });
+  // A guest has no profile to edit: the same tap offers an account
+  function edit() {
+    if (!user) return onSignIn();
+    setDraftName(user.name || '');
+    setDraftAvatar(user.avatar || 'wave');
+    setEditing(true);
   }
 
-  function saveName() {
+  function saveProfile() {
     setEditing(false);
-    const n = draftName.trim();
-    if (n && n !== user?.name) onUpdateUser({ name: n });
+    const patch = {};
+    const name = draftName.trim();
+    if (name && name !== user?.name) patch.name = name;
+    if (draftAvatar !== (user?.avatar || 'wave')) patch.avatar = draftAvatar;
+    if (Object.keys(patch).length) onUpdateUser(patch);
   }
 
   return (
     <ScrollView
       style={s.root}
-      contentContainerStyle={{ paddingBottom: UNDER_TAB + 24 }}
+      contentContainerStyle={{ paddingBottom: tabInset + 24 }}
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="never"
     >
       {/* Profile header */}
       <FadeIn>
         <View style={[s.hero, SHADOW]}>
-          <Pressable onPress={() => setEditing(true)} style={s.avatarWrap}>
+          <Press
+            onPress={edit}
+            style={{ alignItems: 'center' }}
+            accessibilityLabel={user ? `${user.name || user.email}. ${t('editProfile')}` : t('guestHint')}
+          >
             <MascotBob pose={user?.avatar || 'wave'} size={92} />
-          </Pressable>
-          <Pressable onPress={() => { setDraftName(user?.name || ''); setEditing(true); }}>
             <Text style={s.name}>{user?.name || t('guest')}</Text>
-          </Pressable>
-          <Text style={s.email}>{user?.email || t('guestHint')}</Text>
+            <Text style={[s.email, !user && { color: C.accent, fontFamily: F.bold }]}>{user?.email || t('guestHint')}</Text>
+          </Press>
 
           <View style={s.levelRow}>
             <Text style={s.levelText}>{t('level', { n: lvl.level })}</Text>
@@ -127,6 +118,8 @@ export default function ProfileScreen({ words, activity, stats, user, onUpdateUs
                 key={x.k}
                 style={[s.segmentBtn, active && s.segmentBtnActive]}
                 onPress={() => switchTab(x.k)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
               >
                 <Text style={[s.segmentText, active && s.segmentTextActive]}>{x.label}</Text>
               </Pressable>
@@ -238,9 +231,9 @@ export default function ProfileScreen({ words, activity, stats, user, onUpdateUs
 
       {/* Profile editing */}
       <Modal visible={editing} transparent animationType="fade" onRequestClose={() => setEditing(false)}>
-        <Pressable style={s.backdrop} onPress={saveName} />
-        <View style={s.sheetWrap}>
-          <View style={[s.sheet, SHADOW]}>
+        <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={[StyleSheet.absoluteFill, s.backdrop]} onPress={() => setEditing(false)} accessibilityLabel={t('close')} />
+          <View style={[s.sheet, SHADOW, { paddingBottom: Math.max(insets.bottom, 14) + 8 }]}>
             <Text style={s.sheetTitle}>{t('editProfile')}</Text>
 
             <Text style={s.label}>{t('yourName')}</Text>
@@ -250,20 +243,28 @@ export default function ProfileScreen({ words, activity, stats, user, onUpdateUs
               onChangeText={setDraftName}
               placeholder={t('namePlaceholder')}
               placeholderTextColor={C.faint}
+              maxLength={40}
               autoFocus
               returnKeyType="done"
-              onSubmitEditing={saveName}
+              onSubmitEditing={saveProfile}
+              accessibilityLabel={t('yourName')}
             />
 
             <Text style={s.label}>{t('chooseAvatar')}</Text>
             <View style={s.avatarRow}>
               {AVATARS.map((p) => {
-                const active = (user?.avatar || 'wave') === p;
+                const active = draftAvatar === p;
                 return (
                   <Pressable
                     key={p}
-                    onPress={() => pickAvatar(p)}
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setDraftAvatar(p);
+                    }}
                     style={[s.avatarOption, active && s.avatarActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Lingo ${p}`}
+                    accessibilityState={{ selected: active }}
                   >
                     <Mascot pose={p} size={54} />
                   </Pressable>
@@ -271,9 +272,9 @@ export default function ProfileScreen({ words, activity, stats, user, onUpdateUs
               })}
             </View>
 
-            <GradBtn title={t('save')} onPress={saveName} style={{ marginTop: 16 }} />
+            <GradBtn title={t('saveProfile')} onPress={saveProfile} style={{ marginTop: 16 }} />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );
@@ -289,7 +290,6 @@ const makeStyles = (C) =>
       alignItems: 'center',
       marginBottom: 14,
     },
-    avatarWrap: { marginBottom: 2 },
     name: { color: C.text, fontSize: 22, letterSpacing: -0.31, fontFamily: F.extra, textAlign: 'center' },
     email: { color: C.dim, fontSize: 13, fontFamily: F.reg, marginTop: 2, marginBottom: 16 },
     levelRow: { flexDirection: 'row', justifyContent: 'space-between', alignSelf: 'stretch', marginBottom: 6 },
@@ -314,9 +314,9 @@ const makeStyles = (C) =>
     streakNum: { color: C.text, fontSize: 19, letterSpacing: -0.11, fontFamily: F.bold },
     streakHint: { color: C.dim, fontSize: 13, marginTop: 2, fontFamily: F.reg },
     rowCards: { flexDirection: 'row', gap: 10 },
-    miniCard: { flex: 1, paddingVertical: 14, alignItems: 'center', borderRadius: R.lg },
+    miniCard: { flex: 1, paddingVertical: 14, paddingHorizontal: 6, alignItems: 'center', borderRadius: R.lg },
     miniNum: { color: C.text, fontSize: 24, fontFamily: F.extra },
-    miniLabel: { color: C.dim, fontSize: 11, marginTop: 3, fontFamily: F.reg },
+    miniLabel: { color: C.dim, fontSize: 11, marginTop: 3, fontFamily: F.reg, textAlign: 'center' },
     sectionLabel: {
       color: C.faint,
       fontSize: 12,
@@ -348,20 +348,17 @@ const makeStyles = (C) =>
     },
     achUnlocked: {},
     achLocked: { opacity: 0.9 },
-    achIcon: { fontSize: 30 },
     achTitle: { color: C.text, fontSize: 13, fontFamily: F.bold, marginTop: 8, marginBottom: 8, lineHeight: 17 },
     achDone: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     achDoneText: { color: C.green, fontSize: 12, fontFamily: F.bold },
     achProgress: { color: C.faint, fontSize: 11, fontFamily: F.semi, marginTop: 5 },
 
-    backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
-    sheetWrap: { position: 'absolute', bottom: 0, left: 0, right: 0 },
+    backdrop: { backgroundColor: 'rgba(0,0,0,0.45)' },
     sheet: {
       backgroundColor: C.sheet,
       borderTopLeftRadius: R.xl,
       borderTopRightRadius: R.xl,
       padding: 22,
-      paddingBottom: 38,
     },
     sheetTitle: { color: C.text, fontSize: 20, fontFamily: F.extra, marginBottom: 10 },
     label: {

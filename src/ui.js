@@ -1,6 +1,7 @@
 // Shared UI components. Motion follows src/motion.js.
-import { useEffect, useRef } from 'react';
-import { Animated, Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DUR, EASE, SPRING, travel } from './motion';
 import { CAPS, F, R, type, useTheme } from './theme';
 
@@ -14,15 +15,16 @@ import { CAPS, F, R, type, useTheme } from './theme';
 // showed up as an empty rectangle.
 const APressable = Animated.createAnimatedComponent(Pressable);
 
-export function Press({ children, style, onPress, onLongPress, disabled, scaleTo = 0.97, hitSlop = 6 }) {
+// The rest of the props (accessibilityLabel, accessibilityState, ...) go to the Pressable.
+export function Press({ children, style, disabled, scaleTo = 0.97, hitSlop = 6, ...rest }) {
   const scale = useRef(new Animated.Value(1)).current;
   const press = (to, cfg) => Animated.spring(scale, { toValue: to, ...cfg }).start();
 
   // Press in is fast and sharp (the system heard), press out is a bit calmer.
   return (
     <APressable
-      onPress={onPress}
-      onLongPress={onLongPress}
+      accessibilityRole="button"
+      {...rest}
       disabled={disabled}
       hitSlop={hitSlop}
       onPressIn={() => press(scaleTo, SPRING.snappy)}
@@ -77,10 +79,10 @@ export function Caps({ children, style }) {
 }
 
 // The primary button
-export function GradBtn({ title, onPress, disabled, style, small }) {
+export function GradBtn({ title, onPress, disabled, busy, style, small }) {
   const { C, SHADOW } = useTheme();
   return (
-    <Press onPress={onPress} disabled={disabled} style={style}>
+    <Press onPress={onPress} disabled={disabled || busy} style={style} accessibilityLabel={title} accessibilityState={{ busy: !!busy, disabled: !!(disabled || busy) }}>
       <View
         style={[
           {
@@ -92,7 +94,8 @@ export function GradBtn({ title, onPress, disabled, style, small }) {
           SHADOW,
         ]}
       >
-        <Text style={{ color: C.onAccent, ...type(small ? 15 : 17, F.extra, { noLead: true }) }}>
+        {busy ? <ActivityIndicator color={C.onAccent} style={StyleSheet.absoluteFill} /> : null}
+        <Text style={{ color: C.onAccent, textAlign: 'center', opacity: busy ? 0 : 1, ...type(small ? 15 : 17, F.extra, { noLead: true }) }}>
           {title}
         </Text>
       </View>
@@ -150,7 +153,8 @@ export function FadeIn({ children, style, delay = 0, dy = 12 }) {
   );
 }
 
-// A progress strip. We scale along X instead of changing width: the transform goes
+// A progress strip (alignSelf: a parent with centered content used to squeeze it to zero).
+// We scale along X instead of changing width: the transform goes
 // to the GPU, while width recalculates the layout every time.
 export function Bar({ progress, color, bg, height = 8, radius, duration = DUR.sheet }) {
   const a = useRef(new Animated.Value(0)).current;
@@ -165,7 +169,7 @@ export function Bar({ progress, color, bg, height = 8, radius, duration = DUR.sh
 
   const r = radius ?? height / 2;
   return (
-    <View style={{ height, backgroundColor: bg, borderRadius: r, overflow: 'hidden' }}>
+    <View style={{ alignSelf: 'stretch', height, backgroundColor: bg, borderRadius: r, overflow: 'hidden' }}>
       <Animated.View
         style={{
           height,
@@ -177,6 +181,62 @@ export function Bar({ progress, color, bg, height = 8, radius, duration = DUR.sh
           transformOrigin: 'left',
         }}
       />
+    </View>
+  );
+}
+
+// A panel from the bottom, over everything inside the app. Not a system Modal: iOS shows only one
+// at a time, and the paywall that opened from under the scan result stayed invisible behind it.
+export function Sheet({ visible, onClose, children, closeLabel }) {
+  const { C } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const [shown, setShown] = useState(visible);
+  const last = useRef(children);
+  if (visible) last.current = children; // keep the content while the panel is leaving
+  const a = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (visible) setShown(true);
+    Animated.timing(a, {
+      toValue: visible ? 1 : 0,
+      duration: visible ? DUR.sheet : DUR.exit,
+      easing: EASE.drawer,
+      useNativeDriver: true,
+    }).start(({ finished }) => finished && !visible && setShown(false));
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => (onClose(), true));
+    return () => back.remove();
+  }, [visible, onClose]);
+
+  if (!visible && !shown) return null;
+  return (
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal pointerEvents={visible ? 'auto' : 'none'}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)', opacity: a }]}>
+        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel} />
+      </Animated.View>
+      <Animated.View
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          maxHeight: height - insets.top - 24,
+          backgroundColor: C.sheet,
+          borderTopLeftRadius: R.xl,
+          borderTopRightRadius: R.xl,
+          transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [travel(height * 0.6), 0] }) }],
+          opacity: travel(1) ? 1 : a,
+        }}
+      >
+        <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: C.card3, alignSelf: 'center', marginTop: 10 }} />
+        <ScrollView bounces={false} contentContainerStyle={{ padding: 24, paddingTop: 14, paddingBottom: Math.max(insets.bottom, 12) + 12 }}>
+          {last.current}
+        </ScrollView>
+      </Animated.View>
     </View>
   );
 }

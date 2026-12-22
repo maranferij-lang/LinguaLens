@@ -1,168 +1,87 @@
-// Settings: account, languages, word of the day, theme, server, data.
-import { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+// Settings: subscription, account, languages, word of the day, theme, about, data
 import * as Haptics from 'expo-haptics';
-import { checkServer, SERVER_URL } from './api';
-import { version as APP_VERSION } from '../package.json';
-import { LANGS, flagFor, nameFor } from './speech';
-import { IcCheck, IcChevron } from './icons';
+import { useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useTabInset } from './Chrome';
+import LangPicker from './LangPicker';
 import { LogoRow } from './Logo';
-import { PCrown } from './ProIcons';
 import { Mascot } from './Mascot';
+import { PCrown } from './ProIcons';
+import { checkServer } from './api';
+import { APP_VERSION, SERVER_URL } from './config';
+import { IcChevron } from './icons';
+import { openLegal, openUrl } from './links';
+import { manageSubscription } from './purchases';
+import { F, R, THEME_DEFS, type, useTheme } from './theme';
 import { FadeIn, Glass, Press } from './ui';
-import { UNDER_TAB } from './Chrome';
-import { layoutNext } from './motion';
-import { CAPS, F, R, THEME_DEFS, type, useTheme } from './theme';
 
-// Language picker toggle list: expands to ~4 rows, then scrolls
-function LangPicker({ label, hint, value, onChange, C, s }) {
-  const [open, setOpen] = useState(false);
+const HOURS = [8, 10, 12, 18, 20];
+const THEME_KEYS = { system: 'themeAuto', light: 'themeLight', dark: 'themeDark' };
 
-  function toggle() {
-    layoutNext();
-    setOpen(!open);
-  }
-  function select(code) {
-    Haptics.selectionAsync();
-    onChange(code);
-    layoutNext();
-    setOpen(false);
-  }
-
-  return (
-    <>
-      <Text style={s.sectionLabel}>{label}</Text>
-      <Glass style={{ padding: 0, overflow: 'hidden' }}>
-        <Pressable style={s.pickerHead} onPress={toggle}>
-          <Text style={{ fontSize: 22 }}>{flagFor(value)}</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={s.pickerValue}>{nameFor(value)}</Text>
-            <Text style={s.pickerHint}>{hint}</Text>
-          </View>
-          <View style={open ? { transform: [{ rotate: '180deg' }] } : null}>
-            <IcChevron color={C.dim} />
-          </View>
-        </Pressable>
-
-        {open ? (
-          <ScrollView style={s.list} nestedScrollEnabled showsVerticalScrollIndicator>
-            {LANGS.map((l) => {
-              const active = value === l.code;
-              return (
-                <Pressable
-                  key={l.code}
-                  style={[s.listRow, active && s.listRowActive]}
-                  onPress={() => select(l.code)}
-                >
-                  <Text style={{ fontSize: 18 }}>{l.flag}</Text>
-                  <Text style={[s.listName, active && { color: C.text, fontFamily: F.bold }]}>
-                    {l.name}
-                  </Text>
-                  {active ? <IcCheck color={C.accent} /> : null}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        ) : null}
-      </Glass>
-    </>
-  );
-}
-
-export default function SettingsScreen({
-  targetLang,
-  onSetLang,
-  nativeLang,
-  onSetNative,
-  themeKey,
-  themeMode,
-  onSetTheme,
-  wordsCount,
-  onClearAll,
-  onReplayOnb,
-  wodEnabled,
-  onToggleWod,
-  wodHour,
-  onSetWodHour,
-  user,
-  onLogout,
-  onOpenAuth,
-  sub,
-  onOpenPaywall,
-  t,
-}) {
+export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
+  const { t, settings, user, sub, pro, words } = app;
   const { C } = useTheme();
   const s = useMemo(() => makeStyles(C), [C]);
+  const tab = useTabInset();
+  const [deleting, setDeleting] = useState(false);
 
-  const [checking, setChecking] = useState(false);
-  const [devOpen, setDevOpen] = useState(false);
-  const tapCount = useRef(0);
-  const [status, setStatus] = useState(null);
-
-  async function check() {
-    setChecking(true);
-    setStatus(null);
-    const res = await checkServer();
-    setStatus(res);
-    setChecking(false);
-  }
-
-  function confirmClear() {
-    Alert.alert(t('clearTitle'), t('clearMsg', { n: wordsCount }), [
+  const ask = (title, text, action, onPress) =>
+    Alert.alert(title, text, [
       { text: t('cancel'), style: 'cancel' },
-      { text: t('clear'), style: 'destructive', onPress: onClearAll },
+      { text: action, style: 'destructive', onPress },
     ]);
+
+  function confirmDelete() {
+    ask(t('deleteTitle'), t('deleteMsg') + (pro ? '\n\n' + t('deleteSub') : ''), t('delete'), async () => {
+      setDeleting(true);
+      try {
+        await app.deleteAccount();
+        Alert.alert(t('deleteDone'));
+      } catch (e) {
+        // a session that ended meanwhile has its own message
+        if (e.code !== 'UNAUTHORIZED') Alert.alert(t('deleteFailed'));
+      }
+      setDeleting(false);
+    });
   }
 
-  function confirmLogout() {
-    Alert.alert(t('logoutTitle'), t('logoutMsg'), [
-      { text: t('cancel'), style: 'cancel' },
-      { text: t('logout'), style: 'destructive', onPress: onLogout },
-    ]);
-  }
+  const Go = () => (
+    <View style={{ transform: [{ rotate: '-90deg' }] }}>
+      <IcChevron color={C.faint} />
+    </View>
+  );
+  const Row = ({ title, onPress, color, busy, right }) => (
+    <Pressable style={s.linkRow} onPress={onPress} disabled={busy} accessibilityRole="button">
+      <Text style={[s.linkText, { flex: 1 }, color && { color }]}>{title}</Text>
+      {busy ? <ActivityIndicator color={C.dim} /> : right}
+    </Pressable>
+  );
+  const Sep = () => <View style={s.sep} />;
 
-  const HOURS = [8, 10, 12, 18, 20];
+  const syncText = { off: 'notSynced', ok: 'synced', failed: 'syncFailed' }[app.syncState];
 
   return (
-    <ScrollView
-      style={s.root}
-      contentContainerStyle={{ paddingBottom: UNDER_TAB + 24 }}
-      showsVerticalScrollIndicator={false}
-    >
-      <Text style={s.title}>{t('setTitle')}</Text>
+    <ScrollView style={s.root} contentContainerStyle={{ padding: 20, paddingBottom: tab + 24 }} showsVerticalScrollIndicator={false}>
+      <Text style={s.title} accessibilityRole="header">{t('setTitle')}</Text>
 
       <FadeIn>
-        {/* Pro is the first block. Not because we are greedy, but because it is the only
-            place where a person can learn about the limits and manage the subscription. */}
-        {sub?.pro ? (
-          <Press style={s.proCard} onPress={onOpenPaywall}>
-            <View style={s.proIconWrap}>
-              <PCrown size={22} color={C.onAccent} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.proTitle}>{sub.trial ? t('proTrial') : t('proActive')}</Text>
-              <Text style={s.proHint}>
-                {t('proUntil', { d: new Date(sub.until).toLocaleDateString() })}
-              </Text>
-            </View>
-            <IcChevron color={C.faint} />
-          </Press>
-        ) : (
-          <Press style={s.proCardOff} onPress={onOpenPaywall}>
-            <View style={s.proIconWrap}>
-              <PCrown size={22} color={C.onAccent} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.proTitle}>{t('getPro')}</Text>
-              <Text style={s.proHint}>{t('getProHint')}</Text>
-            </View>
-            <View style={{ transform: [{ rotate: '-90deg' }] }}>
-              <IcChevron color={C.faint} />
-            </View>
-          </Press>
-        )}
+        {/* Without Pro this opens the paywall, with Pro the subscription management of Apple */}
+        <Press
+          style={[s.proCard, pro && { backgroundColor: C.accentSoft }]}
+          onPress={() => (pro ? manageSubscription((u) => openUrl(u, t)) : app.openPaywall('info'))}
+        >
+          <View style={s.proIconWrap}>
+            <PCrown size={22} color={C.onAccent} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.proTitle}>{t(pro ? (sub.trial ? 'proTrial' : 'proActive') : 'getPro')}</Text>
+            <Text style={s.proHint}>
+              {pro ? t('proUntil', { d: new Date(sub.until).toLocaleDateString(t.lang) }) : t('getProHint')}
+            </Text>
+          </View>
+          <Go />
+        </Press>
 
-        {/* Account */}
         <Text style={s.sectionLabel}>{t('account')}</Text>
         <Glass style={{ padding: 0, overflow: 'hidden' }}>
           {user ? (
@@ -171,47 +90,29 @@ export default function SettingsScreen({
                 <Mascot pose={user.avatar || 'wave'} size={44} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.accountName}>{user.name}</Text>
-                  <Text style={s.accountEmail}>{user.email}</Text>
+                  <Text style={s.accountEmail} numberOfLines={1}>{user.email}</Text>
                 </View>
               </View>
-              <View style={s.sep} />
-              <Pressable style={s.linkRow} onPress={confirmLogout}>
-                <Text style={[s.linkText, { color: C.red }]}>{t('logout')}</Text>
-              </Pressable>
+              <Sep />
+              <Row title={t('logout')} onPress={() => ask(t('logoutTitle'), t('logoutMsg'), t('logout'), app.leaveAccount)} />
+              <Sep />
+              <Row title={t('deleteAccount')} color={C.red} onPress={confirmDelete} busy={deleting} />
             </>
           ) : (
-            <Pressable style={s.accountRow} onPress={onOpenAuth}>
+            <Pressable style={s.accountRow} onPress={onOpenAuth} accessibilityRole="button">
               <Mascot pose="wave" size={44} />
               <View style={{ flex: 1 }}>
                 <Text style={s.accountName}>{t('signIn')}</Text>
                 <Text style={s.accountEmail}>{t('signInHint')}</Text>
               </View>
-              <View style={{ transform: [{ rotate: '-90deg' }] }}>
-                <IcChevron color={C.faint} />
-              </View>
+              <Go />
             </Pressable>
           )}
         </Glass>
 
-        {/* Languages */}
-        <LangPicker
-          label={t('learnLang')}
-          hint={t('learnLangHint')}
-          value={targetLang}
-          onChange={onSetLang}
-          C={C}
-          s={s}
-        />
-        <LangPicker
-          label={t('myLang')}
-          hint={t('myLangHint')}
-          value={nativeLang}
-          onChange={onSetNative}
-          C={C}
-          s={s}
-        />
+        <LangPicker label={t('learnLang')} hint={t('learnLangHint')} value={settings.targetLang} onChange={(targetLang) => app.setLanguage({ targetLang })} />
+        <LangPicker label={t('myLang')} hint={t('myLangHint')} value={settings.nativeLang} onChange={(nativeLang) => app.setLanguage({ nativeLang })} />
 
-        {/* Word of the day */}
         <Text style={s.sectionLabel}>{t('wordOfDay')}</Text>
         <Glass>
           <View style={s.switchRow}>
@@ -220,28 +121,31 @@ export default function SettingsScreen({
               <Text style={s.dimText}>{t('dailyPushHint')}</Text>
             </View>
             <Switch
-              value={wodEnabled}
-              onValueChange={onToggleWod}
+              value={app.pushOn}
+              onValueChange={app.setPush}
               trackColor={{ false: C.card3, true: C.accent }}
               thumbColor="#fff"
+              accessibilityLabel={t('dailyPush')}
             />
           </View>
 
-          {wodEnabled ? (
+          {app.pushOn ? (
             <>
               <View style={s.sepInner} />
               <Text style={s.dimText}>{t('pushTime')}</Text>
               <View style={s.hourRow}>
                 {HOURS.map((h) => {
-                  const active = wodHour === h;
+                  const active = settings.wodHour === h;
                   return (
                     <Pressable
                       key={h}
                       style={[s.hourChip, active && s.hourChipActive]}
                       onPress={() => {
                         Haptics.selectionAsync();
-                        onSetWodHour(h);
+                        app.setPushHour(h);
                       }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
                     >
                       <Text style={[s.hourText, active && { color: C.onAccent, fontFamily: F.extra }]}>
                         {String(h).padStart(2, '0')}:00
@@ -254,13 +158,10 @@ export default function SettingsScreen({
           ) : null}
         </Glass>
 
-        {/* Theme */}
         <Text style={s.sectionLabel}>{t('themeLabel')}</Text>
-        {/* Three options instead of a gallery of eight. Less choice means fewer decisions
-            for the user, and every theme is polished, not "just another shade". */}
         <View style={s.themeRow}>
-          {[{ key: 'system', name: t('themeAuto') }, ...THEME_DEFS].map((th) => {
-            const active = themeMode === th.key;
+          {[{ key: 'system' }, ...THEME_DEFS].map((th) => {
+            const active = settings.theme === th.key;
             const isAuto = th.key === 'system';
             return (
               <Pressable
@@ -268,112 +169,102 @@ export default function SettingsScreen({
                 style={s.themeCell}
                 onPress={() => {
                   Haptics.selectionAsync();
-                  onSetTheme(th.key);
+                  app.saveSettings({ theme: th.key });
                 }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
               >
                 <View
                   style={[
                     s.swatch,
                     { backgroundColor: isAuto ? '#FAF8F4' : th.swatch },
-                    active && { borderColor: C.accent, borderWidth: 2.5 },
+                    { borderColor: active ? C.accent : C.sep },
                   ]}
                 >
                   {/* "Auto": half of the tile is dark, light and darkness together */}
                   {isAuto ? <View style={s.swatchHalf} /> : null}
-                  <View
-                    style={[
-                      s.swatchDot,
-                      { backgroundColor: isAuto ? '#5B4FD6' : th.accent },
-                    ]}
-                  />
+                  <View style={[s.swatchDot, { backgroundColor: isAuto ? '#5B4FD6' : th.accent }]} />
                 </View>
-                <Text
-                  style={[s.themeName, active && { color: C.text, fontFamily: F.bold }]}
-                  numberOfLines={1}
-                >
-                  {th.name}
+                <Text style={[s.themeName, active && { color: C.text, fontFamily: F.bold }]} numberOfLines={1}>
+                  {t(THEME_KEYS[th.key])}
                 </Text>
               </Pressable>
             );
           })}
         </View>
 
-        {/* About the app */}
+        <Text style={s.sectionLabel}>{t('data')}</Text>
+        <Glass style={{ padding: 0, overflow: 'hidden' }}>
+          <View style={{ padding: 14 }}>
+            <Text style={s.switchTitle}>{t('inDict', { n: words.length })}</Text>
+            <Text style={s.dimText}>{t(syncText)}</Text>
+          </View>
+          <Sep />
+          <View style={[s.switchRow, { padding: 14 }]}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={s.switchTitle}>{t('analytics')}</Text>
+              <Text style={s.dimText}>{t('analyticsHint')}</Text>
+            </View>
+            <Switch
+              value={settings.analytics}
+              onValueChange={app.setAnalytics}
+              trackColor={{ false: C.card3, true: C.accent }}
+              thumbColor="#fff"
+              accessibilityLabel={t('analytics')}
+            />
+          </View>
+          {words.length ? (
+            <>
+              <Sep />
+              <Row
+                title={t('clearDict')}
+                color={C.red}
+                onPress={() => ask(t('clearTitle'), t('clearMsg', { n: words.length }), t('clear'), app.clearAll)}
+              />
+            </>
+          ) : null}
+        </Glass>
+
         <Text style={s.sectionLabel}>{t('about')}</Text>
         <Glass style={{ padding: 0, overflow: 'hidden' }}>
-          <Pressable style={s.linkRow} onPress={onReplayOnb}>
-            <Mascot pose="wave" size={34} />
-            <Text style={[s.linkText, { flex: 1 }]}>{t('replayOnb')}</Text>
-            <View style={{ transform: [{ rotate: '-90deg' }] }}>
-              <IcChevron color={C.faint} />
-            </View>
-          </Pressable>
+          <Row title={t('support')} onPress={() => openLegal('support', t)} right={<Go />} />
+          <Sep />
+          <Row title={t('privacy')} onPress={() => openLegal('privacy', t)} right={<Go />} />
+          <Sep />
+          <Row title={t('terms')} onPress={() => openLegal('terms', t)} right={<Go />} />
+          <Sep />
+          <Row title={t('replayOnb')} onPress={onReplayOnb} right={<Go />} />
         </Glass>
 
-        {/* Data */}
-        <Text style={s.sectionLabel}>{t('data')}</Text>
-        <Glass>
-          <Text style={s.dimText}>{t('inDict', { n: wordsCount })}</Text>
-          <Press
-            style={[s.dangerBtn, !wordsCount && { opacity: 0.4 }]}
-            onPress={confirmClear}
-            disabled={!wordsCount}
-          >
-            <Text style={s.dangerText}>{t('clearDict')}</Text>
-          </Press>
-        </Glass>
+        {__DEV__ ? <Diagnostics s={s} C={C} t={t} /> : null}
 
-        {/* Technical panel. A regular user does not see it and should not:
-            the server address is our kitchen, not their business. It opens with seven
-            taps on the logo, a classic hidden gesture for diagnostics. */}
-        {devOpen ? (
-          <>
-            <Text style={s.sectionLabel}>Діагностика</Text>
-            <Glass>
-              <Text style={s.serverUrl}>{SERVER_URL}</Text>
-              <Press style={s.checkBtn} onPress={check} disabled={checking}>
-                {checking ? (
-                  <ActivityIndicator color={C.onAccent} size="small" />
-                ) : (
-                  <Text style={s.checkBtnText}>{t('checkConn')}</Text>
-                )}
-              </Press>
-              {status ? (
-                status.ok ? (
-                  <Text style={s.okText}>{t('srvOnline', { p: status.provider })}</Text>
-                ) : (
-                  <Text style={s.badText}>{t('srvOffline')}</Text>
-                )
-              ) : null}
-            </Glass>
-          </>
-        ) : null}
-
-        <Pressable
-          style={{ alignItems: 'center', marginTop: 26, gap: 6 }}
-          onPress={() => {
-            const n = tapCount.current + 1;
-            tapCount.current = n;
-            if (n >= 7) {
-              tapCount.current = 0;
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              setDevOpen((v) => !v);
-            }
-          }}
-        >
+        <View style={{ alignItems: 'center', marginTop: 26, gap: 4 }}>
           <LogoRow size={26} />
-          <Text style={s.footer}>{t('footer')}</Text>
           <Text style={s.version}>v{APP_VERSION}</Text>
-        </Pressable>
+        </View>
       </FadeIn>
     </ScrollView>
   );
 }
 
+// Development builds only: is the local server reachable from the phone
+function Diagnostics({ s, C, t }) {
+  const [status, setStatus] = useState(null);
+  return (
+    <Glass style={{ marginTop: 20 }}>
+      <Text style={s.dimText}>{SERVER_URL || '-'}</Text>
+      <Press style={s.checkBtn} onPress={async () => { setStatus('…'); const r = await checkServer(); setStatus(r.ok ? `OK · ${r.provider}` : 'offline'); }}>
+        <Text style={{ color: C.onAccent, fontSize: 15, fontFamily: F.bold }}>{t('checkConn')}</Text>
+      </Press>
+      {status ? <Text style={[s.dimText, { marginTop: 8 }]}>{status}</Text> : null}
+    </Glass>
+  );
+}
+
 const makeStyles = (C) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: C.bg, padding: 20 },
-    title: { color: C.text, fontSize: 32, fontFamily: F.extra },
+    root: { flex: 1, backgroundColor: C.bg },
+    title: { color: C.text, fontSize: 32, fontFamily: F.extra, marginBottom: 14 },
     sectionLabel: {
       color: C.faint,
       fontSize: 12,
@@ -390,19 +281,9 @@ const makeStyles = (C) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 13,
-      backgroundColor: C.accentSoft,
-      borderRadius: R.lg,
-      padding: 15,
-      marginBottom: 6,
-    },
-    proCardOff: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 13,
       backgroundColor: C.card,
       borderRadius: R.lg,
       padding: 15,
-      marginBottom: 6,
     },
     proIconWrap: {
       width: 40,
@@ -422,18 +303,6 @@ const makeStyles = (C) =>
     linkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 14 },
     linkText: { color: C.text, fontSize: 16, fontFamily: F.semi },
 
-    pickerHead: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
-    pickerValue: { color: C.text, fontSize: 16, letterSpacing: -0.1, fontFamily: F.bold },
-    pickerHint: { color: C.dim, fontSize: 12, marginTop: 2, fontFamily: F.reg },
-    list: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: C.sep,
-      paddingVertical: 6,
-      maxHeight: 196,
-    },
-    listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 11 },
-    listRowActive: { backgroundColor: C.accentSoft },
-    listName: { color: C.text, fontSize: 15, flex: 1, opacity: 0.85, fontFamily: F.semi },
 
     switchRow: { flexDirection: 'row', alignItems: 'center' },
     switchTitle: { color: C.text, fontSize: 16, letterSpacing: -0.1, fontFamily: F.bold, marginBottom: 3 },
@@ -453,12 +322,13 @@ const makeStyles = (C) =>
       width: '100%',
       aspectRatio: 1.35,
       borderRadius: R.lg,
+      borderWidth: 2.5,
+      borderColor: 'transparent',
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
     },
     swatchDot: { width: 26, height: 26, borderRadius: 13 },
-    swatchLine: { height: 3, width: 30, borderRadius: 2, alignSelf: 'center' },
     // the right half of the "auto" swatch is dark: light/darkness in one tile
     swatchHalf: {
       position: 'absolute',
@@ -470,24 +340,7 @@ const makeStyles = (C) =>
     },
     themeName: { color: C.dim, ...type(13, F.semi, { noLead: true }), textAlign: 'center' },
 
-    serverUrl: {
-      color: C.dim,
-      fontSize: 13,
-      fontFamily: F.semi,
-      marginTop: 12,
-      backgroundColor: C.input,
-      borderRadius: R.sm,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      overflow: 'hidden',
-    },
     checkBtn: { backgroundColor: C.accent, borderRadius: R.md, paddingVertical: 12, alignItems: 'center', marginTop: 12 },
-    checkBtnText: { color: C.onAccent, fontSize: 15, fontFamily: F.bold },
-    okText: { color: C.green, fontSize: 13, marginTop: 10, fontFamily: F.bold },
-    badText: { color: C.red, fontSize: 13, marginTop: 10, lineHeight: 19, fontFamily: F.semi },
 
-    dangerBtn: { marginTop: 10, paddingVertical: 10, alignItems: 'center' },
-    dangerText: { color: C.red, fontSize: 16, letterSpacing: -0.1, fontFamily: F.semi },
     version: { color: C.faint, fontSize: 11, fontFamily: F.reg, marginTop: 2 },
-    footer: { color: C.faint, fontSize: 12, textAlign: 'center', fontFamily: F.semi },
   });

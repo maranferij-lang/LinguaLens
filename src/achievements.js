@@ -41,8 +41,10 @@ export const ACHIEVEMENTS = [
 ];
 
 // Computes the current values of all metrics
-export function computeMetrics({ words = [], activity = {}, stats = {} , streak = 0 }) {
-  const reviews = words.reduce((sum, w) => sum + (w.srs?.reps || 0), 0);
+export function computeMetrics({ words = [], stats = {}, streak = 0 }) {
+  // The counter lives separately from the words: deleting a word must not take reviews away.
+  // The sum over the words is for those who started before the counter existed.
+  const reviews = Math.max(stats.reviews || 0, words.reduce((sum, w) => sum + (w.srs?.reps || 0), 0));
   const langs = new Set(words.map((w) => w.lang || 'en')).size;
   return {
     words: words.length,
@@ -59,14 +61,15 @@ export function computeMetrics({ words = [], activity = {}, stats = {} , streak 
   };
 }
 
-// Returns the list of achievements with progress and status
-export function evaluate(metrics) {
+// Returns the list of achievements with progress and status.
+// What was earned once stays earned, even if the words are deleted later.
+export function evaluate(metrics, seenIds = []) {
   return ACHIEVEMENTS.map((a) => {
     const value = metrics[a.metric] || 0;
     return {
       ...a,
       value,
-      unlocked: value >= a.goal,
+      unlocked: value >= a.goal || seenIds.includes(a.id),
       progress: Math.max(0, Math.min(1, value / a.goal)),
     };
   });

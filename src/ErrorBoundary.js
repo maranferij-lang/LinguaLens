@@ -1,14 +1,13 @@
-// Error boundary.
-//
-// Without it, any crash in rendering gives an empty white screen: neither the user
-// nor we can see the cause. Here we catch the exception, show human text and
-// let the user out of the dead end. In development mode we also print the stack,
-// which is what you need to find the real breakage.
+// Error boundary: a crash while drawing gives a clear message and a way out
+// instead of a white screen, and reaches our metrics.
+import { getLocales } from 'expo-localization';
 import { Component } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MascotBob } from './Mascot';
-import { GradBtn } from './ui';
+import { makeT } from './i18n';
 import { F, R, THEMES, type } from './theme';
+import { trackCrash } from './track';
+import { GradBtn } from './ui';
 
 export default class ErrorBoundary extends Component {
   state = { error: null };
@@ -18,60 +17,37 @@ export default class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    // In production an error-reporting service can be connected here. For now, just to the console:
-    // it is visible in Metro right away.
     console.error('LinguaLens crash:', error, info?.componentStack);
+    trackCrash(error, 'render' + String(info?.componentStack || '').slice(0, 300));
   }
-
-  reset = () => this.setState({ error: null });
 
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
 
-    // We do not take the theme from the context: it may have crashed along with the tree.
+    // The theme and the language are not taken from the app: it may be what has crashed
     const C = THEMES.light.C;
-    const s = makeStyles(C);
-    const isDev = typeof __DEV__ !== 'undefined' && __DEV__;
-
+    const t = makeT(getLocales()[0]?.languageCode);
     return (
-      <View style={s.root}>
+      <View style={[s.root, { backgroundColor: C.bg }]}>
         <MascotBob pose="encourage" size={150} />
-        <Text style={s.title}>Щось пішло не так</Text>
-        <Text style={s.text}>
-          Застосунок спіткнувся. Твої слова на місці — вони збережені на пристрої.
-        </Text>
-
-        {isDev ? (
-          <ScrollView style={s.devBox} contentContainerStyle={{ padding: 12 }}>
-            <Text style={s.devText}>{String(error?.stack || error?.message || error)}</Text>
+        <Text style={[s.title, { color: C.text }]}>{t('crashTitle')}</Text>
+        <Text style={[s.text, { color: C.dim }]}>{t('crashText')}</Text>
+        {__DEV__ ? (
+          <ScrollView style={[s.dev, { backgroundColor: C.card2 }]} contentContainerStyle={{ padding: 12 }}>
+            <Text style={{ color: C.text, fontSize: 11, fontFamily: 'Menlo' }}>{String(error?.stack || error)}</Text>
           </ScrollView>
         ) : null}
-
-        <GradBtn title="Спробувати знову" onPress={this.reset} style={s.btn} />
+        <GradBtn title={t('retry')} onPress={() => this.setState({ error: null })} style={s.btn} />
       </View>
     );
   }
 }
 
-const makeStyles = (C) =>
-  StyleSheet.create({
-    root: {
-      flex: 1,
-      backgroundColor: C.bg,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 32,
-    },
-    title: { color: C.text, ...type(26, F.extra), marginTop: 10 },
-    text: { color: C.dim, ...type(15, F.reg), textAlign: 'center', marginTop: 8 },
-    devBox: {
-      alignSelf: 'stretch',
-      maxHeight: 220,
-      marginTop: 20,
-      backgroundColor: C.card2,
-      borderRadius: R.md,
-    },
-    devText: { color: C.text, fontSize: 11, fontFamily: 'Menlo' },
-    btn: { alignSelf: 'stretch', marginTop: 24 },
-  });
+const s = StyleSheet.create({
+  root: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
+  title: { ...type(26, F.extra), marginTop: 10, textAlign: 'center' },
+  text: { ...type(15, F.reg), textAlign: 'center', marginTop: 8 },
+  dev: { alignSelf: 'stretch', maxHeight: 220, marginTop: 20, borderRadius: R.md },
+  btn: { alignSelf: 'stretch', marginTop: 24 },
+});

@@ -1,4 +1,8 @@
-# Do not upload to Cloud Run:
+.git
+.gitignore
 .env
+.env.*
+data.json*
 node_modules
+test
 *.log

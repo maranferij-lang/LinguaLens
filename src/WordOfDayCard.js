@@ -9,17 +9,16 @@ import { FadeIn, Press } from './ui';
 import { layoutNext } from './motion';
 import { F, R, useTheme } from './theme';
 
-export default function WordOfDayCard({ word, lang, saved, onSave, onSignIn, t }) {
+export default function WordOfDayCard({ word, failed, onRetry, saved, onSave, t }) {
   const { C, SHADOW } = useTheme();
   const s = useMemo(() => makeStyles(C), [C]);
   const [open, setOpen] = useState(false);
 
-  // the guest has no account yet: we show an invitation, not emptiness
+  // still loading, or there is no connection: say so and give a way to repeat
   if (!word) {
-    if (!onSignIn) return null;
     return (
       <FadeIn>
-        <Press onPress={onSignIn} style={{ marginBottom: 12 }}>
+        <Press onPress={onRetry} disabled={!failed} style={{ marginBottom: 12 }}>
           <View style={[s.card, SHADOW]}>
             <View style={s.head}>
               <View style={s.badge}>
@@ -28,13 +27,14 @@ export default function WordOfDayCard({ word, lang, saved, onSave, onSignIn, t }
             </View>
             <View style={s.row}>
               <View style={{ flex: 1 }}>
-                <Text style={s.lockedTitle}>{t('wodLockedTitle')}</Text>
-                <Text style={s.lockedText}>{t('wodLockedText')}</Text>
-                <View style={s.lockedBtn}>
-                  <Text style={s.lockedBtnText}>{t('signIn')}</Text>
-                </View>
+                <Text style={s.lockedText}>{t(failed ? 'wodFailed' : 'wodLoading')}</Text>
+                {failed ? (
+                  <View style={s.lockedBtn}>
+                    <Text style={s.lockedBtnText}>{t('retry')}</Text>
+                  </View>
+                ) : null}
               </View>
-              <Mascot pose="encourage" size={70} />
+              <Mascot pose={failed ? 'encourage' : 'think'} size={62} />
             </View>
           </View>
         </Press>
@@ -50,7 +50,7 @@ export default function WordOfDayCard({ word, lang, saved, onSave, onSignIn, t }
 
   return (
     <FadeIn>
-      <Press onPress={toggle} style={{ marginBottom: 12 }}>
+      <Press onPress={toggle} style={{ marginBottom: 12 }} accessibilityState={{ expanded: open }}>
         <View style={[s.card, SHADOW]}>
           <View style={s.head}>
             <View style={s.badge}>
@@ -74,7 +74,7 @@ export default function WordOfDayCard({ word, lang, saved, onSave, onSignIn, t }
           {open ? (
             <View style={s.details}>
               {word.example ? (
-                <Press onPress={() => speak(word.example, lang)} style={s.exampleBox}>
+                <Press onPress={() => speak(word.example, word.lang)} style={s.exampleBox}>
                   <View style={s.exampleSpeaker}>
                     <IcSpeaker size={14} color={C.dim} />
                   </View>
@@ -84,7 +84,7 @@ export default function WordOfDayCard({ word, lang, saved, onSave, onSignIn, t }
               ) : null}
 
               <View style={s.actions}>
-                <Press style={s.actionBtn} onPress={() => speak(word.word, lang)}>
+                <Press style={s.actionBtn} onPress={() => speak(word.word, word.lang)}>
                   <IcSpeaker size={17} color={C.accent} />
                   <Text style={s.actionText}>{t('listen')}</Text>
                 </Press>
@@ -118,7 +118,7 @@ const makeStyles = (C) =>
       paddingHorizontal: 10,
       paddingVertical: 4,
     },
-    badgeText: { color: C.accent, fontSize: 11, fontFamily: F.extra, letterSpacing: 0.5 },
+    badgeText: { color: C.accent, fontSize: 11, fontFamily: F.extra, letterSpacing: 0.5, textTransform: 'uppercase' },
     row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     word: { color: C.text, fontSize: 26, fontFamily: F.extra },
     ipa: { color: C.dim, fontSize: 14, fontFamily: F.reg, marginTop: 2 },
@@ -141,7 +141,6 @@ const makeStyles = (C) =>
     },
     saveBtn: { backgroundColor: C.accent },
     actionText: { color: C.text, fontSize: 15, fontFamily: F.bold },
-    lockedTitle: { color: C.text, fontSize: 18, letterSpacing: -0.11, fontFamily: F.bold, marginTop: 2 },
     lockedText: { color: C.dim, fontSize: 13, lineHeight: 19, marginTop: 4, fontFamily: F.reg },
     lockedBtn: {
       alignSelf: 'flex-start',

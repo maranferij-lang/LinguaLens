@@ -1,8 +1,11 @@
-// Sign-in / sign-up screen. Lingo greets, the form smoothly switches modes.
+// Sign in / sign up / reset a forgotten password with a code from an email
 import { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { login, register, authErrorText } from './auth';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { apiForgot } from './api';
+import { authErrorText, login, register, resetPassword } from './auth';
+import { openLegal } from './links';
 import { IcEye } from './icons';
 import { MascotBob } from './Mascot';
 import { LogoRow } from './Logo';
@@ -14,8 +17,10 @@ export default function AuthScreen({ t, onDone }) {
   const { C, SHADOW } = useTheme();
   const s = useMemo(() => makeStyles(C), [C]);
 
-  const [mode, setMode] = useState('login'); // login | register
+  const [mode, setMode] = useState('login'); // login | register | forgot | reset
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
+  const [code, setCode] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,6 +29,8 @@ export default function AuthScreen({ t, onDone }) {
 
   const shake = useRef(new Animated.Value(0)).current;
   const reduced = useReducedMotion();
+  const emailRef = useRef(null);
+  const passRef = useRef(null);
 
   function switchMode(next) {
     Haptics.selectionAsync();
@@ -49,17 +56,25 @@ export default function AuthScreen({ t, onDone }) {
     if (busy) return;
     setError('');
     const em = email.trim();
-    if (!em || !password) {
+    if (!em || (mode !== 'forgot' && !password) || (mode === 'reset' && !code.trim())) {
       setError(t('errFillAll'));
       shakeForm();
       return;
     }
     setBusy(true);
     try {
+      if (mode === 'forgot') {
+        await apiForgot(em, t.lang);
+        setPassword('');
+        switchMode('reset');
+        return;
+      }
       const user =
-        mode === 'register' ? await register(em, password, name) : await login(em, password);
+        mode === 'register' ? await register(em, password, name.trim())
+        : mode === 'reset' ? await resetPassword(em, code.trim(), password)
+        : await login(em, password);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onDone(user);
+      onDone(user, mode === 'register');
     } catch (e) {
       setError(authErrorText(e, t));
       shakeForm();
@@ -68,6 +83,7 @@ export default function AuthScreen({ t, onDone }) {
     }
   }
 
+  const recovery = mode === 'forgot' || mode === 'reset';
   const translateX = shake.interpolate({ inputRange: [-1, 1], outputRange: [-9, 9] });
 
   return (
@@ -76,19 +92,19 @@ export default function AuthScreen({ t, onDone }) {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={s.scroll}
+        contentContainerStyle={[s.scroll, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <FadeIn style={{ alignItems: 'center' }}>
-          <MascotBob pose="wave" size={140} />
+          <MascotBob pose="wave" size={110} />
           <LogoRow size={30} style={{ marginTop: 4 }} />
           <Text style={s.tagline}>{t('authTagline')}</Text>
         </FadeIn>
 
         <Animated.View style={{ transform: [{ translateX }] }}>
           <FadeIn delay={45}>
-            {/* Sign in / Sign up toggle */}
+            {recovery ? <Text style={s.recTitle} accessibilityRole="header">{t('forgotTitle')}</Text> : (
             <View style={s.segment}>
               {['login', 'register'].map((m) => {
                 const active = mode === m;
@@ -97,6 +113,8 @@ export default function AuthScreen({ t, onDone }) {
                     key={m}
                     style={[s.segmentBtn, active && s.segmentBtnActive]}
                     onPress={() => switchMode(m)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
                   >
                     <Text style={[s.segmentText, active && s.segmentTextActive]}>
                       {t(m === 'login' ? 'signIn' : 'signUp')}
@@ -105,6 +123,7 @@ export default function AuthScreen({ t, onDone }) {
                 );
               })}
             </View>
+            )}
 
             <View style={[s.card, SHADOW]}>
               {mode === 'register' ? (
@@ -117,13 +136,37 @@ export default function AuthScreen({ t, onDone }) {
                     placeholder={t('namePlaceholder')}
                     placeholderTextColor={C.faint}
                     autoCapitalize="words"
+                    maxLength={40}
+                    textContentType="name"
+                    accessibilityLabel={t('yourName')}
                     returnKeyType="next"
+                    onSubmitEditing={() => emailRef.current?.focus()}
                   />
                 </>
               ) : null}
 
-              <Text style={s.label}>Email</Text>
+              {recovery ? <Text style={s.recText}>{mode === 'forgot' ? t('forgotText') : t('codeText', { e: email.trim() })}</Text> : null}
+
+              {mode === 'reset' ? (
+                <>
+                  <Text style={s.label}>{t('code')}</Text>
+                  <TextInput
+                    style={s.input}
+                    value={code}
+                    onChangeText={setCode}
+                    placeholder="000000"
+                    placeholderTextColor={C.faint}
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    maxLength={6}
+                    accessibilityLabel={t('code')}
+                  />
+                </>
+              ) : (
+              <>
+              <Text style={s.label}>{t('email')}</Text>
               <TextInput
+                ref={emailRef}
                 style={s.input}
                 value={email}
                 onChangeText={setEmail}
@@ -132,28 +175,40 @@ export default function AuthScreen({ t, onDone }) {
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="email-address"
-                textContentType="emailAddress"
-                returnKeyType="next"
+                textContentType={mode === 'login' ? 'username' : 'emailAddress'}
+                autoComplete="email"
+                accessibilityLabel={t('email')}
+                returnKeyType={mode === 'forgot' ? 'send' : 'next'}
+                onSubmitEditing={() => (mode === 'forgot' ? submit() : passRef.current?.focus())}
               />
+              </>
+              )}
 
-              <Text style={s.label}>{t('password')}</Text>
+              {mode !== 'forgot' ? (
+              <>
+              <Text style={s.label}>{t(mode === 'reset' ? 'newPassword' : 'password')}</Text>
               <View style={s.passWrap}>
                 <TextInput
+                  ref={passRef}
+                  accessibilityLabel={t(mode === 'reset' ? 'newPassword' : 'password')}
                   style={[s.input, { flex: 1, paddingRight: 46 }]}
                   value={password}
                   onChangeText={setPassword}
-                  placeholder="••••••"
+                  placeholder="••••••••"
                   placeholderTextColor={C.faint}
                   secureTextEntry={!showPass}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  textContentType={mode === 'register' ? 'newPassword' : 'password'}
+                  textContentType={mode === 'login' ? 'password' : 'newPassword'}
                   returnKeyType="go"
                   onSubmitEditing={submit}
                 />
                 <Pressable
                   style={s.eyeBtn}
                   hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('showPassword')}
+                  accessibilityState={{ checked: showPass }}
                   onPress={() => {
                     Haptics.selectionAsync();
                     setShowPass((v) => !v);
@@ -162,25 +217,37 @@ export default function AuthScreen({ t, onDone }) {
                   <IcEye size={20} color={C.faint} off={showPass} />
                 </Pressable>
               </View>
+              {mode !== 'login' ? <Text style={s.hint}>{t('passwordHint')}</Text> : null}
+              </>
+              ) : null}
 
-              {mode === 'register' ? <Text style={s.hint}>{t('passwordHint')}</Text> : null}
-
-              {error ? <Text style={s.error}>{error}</Text> : null}
+              {error ? <Text style={s.error} accessibilityRole="alert">{error}</Text> : null}
 
               <View style={{ marginTop: 16 }}>
-                {busy ? (
-                  <View style={s.busyBtn}>
-                    <ActivityIndicator color={C.onAccent} />
-                  </View>
-                ) : (
-                  <GradBtn title={t(mode === 'login' ? 'signIn' : 'createAccount')} onPress={submit} />
-                )}
+                <GradBtn
+                  title={t({ login: 'signIn', register: 'createAccount', forgot: 'sendCode', reset: 'setPassword' }[mode])}
+                  onPress={submit}
+                  busy={busy}
+                />
               </View>
+
+              {mode === 'login' || recovery ? (
+                <Press style={s.forgot} onPress={() => switchMode(mode === 'login' ? 'forgot' : 'login')}>
+                  <Text style={s.forgotText}>{t(mode === 'login' ? 'forgot' : 'back')}</Text>
+                </Press>
+              ) : null}
             </View>
 
             <Press style={s.skipBtn} onPress={() => onDone(null)}>
               <Text style={s.skipText}>{t('continueGuest')}</Text>
             </Press>
+            <View style={s.legal}>
+              {['privacy', 'terms'].map((p) => (
+                <Press key={p} hitSlop={10} onPress={() => openLegal(p, t)} accessibilityRole="link">
+                  <Text style={s.legalText}>{t(p)}</Text>
+                </Press>
+              ))}
+            </View>
           </FadeIn>
         </Animated.View>
       </ScrollView>
@@ -190,7 +257,7 @@ export default function AuthScreen({ t, onDone }) {
 
 const makeStyles = (C) =>
   StyleSheet.create({
-    scroll: { padding: 24, paddingTop: 40, paddingBottom: 40, justifyContent: 'center', flexGrow: 1 },
+    scroll: { paddingHorizontal: 24, justifyContent: 'center', flexGrow: 1 },
     tagline: {
       color: C.dim,
       fontSize: 15,
@@ -240,12 +307,12 @@ const makeStyles = (C) =>
       marginTop: 12,
       lineHeight: 18,
     },
-    busyBtn: {
-      backgroundColor: C.accent,
-      borderRadius: R.lg,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    skipBtn: { marginTop: 18, paddingVertical: 12, alignItems: 'center' },
+    recTitle: { color: C.text, fontSize: 22, fontFamily: F.extra, textAlign: 'center', marginBottom: 14 },
+    recText: { color: C.dim, fontSize: 14, lineHeight: 20, fontFamily: F.reg },
+    forgot: { alignItems: 'center', paddingTop: 16, paddingBottom: 2 },
+    forgotText: { color: C.accent, fontSize: 14, fontFamily: F.bold },
+    legal: { flexDirection: 'row', justifyContent: 'center', gap: 22, marginTop: 6 },
+    legalText: { color: C.dim, fontSize: 12, fontFamily: F.semi },
+    skipBtn: { marginTop: 12, paddingVertical: 12, alignItems: 'center' },
     skipText: { color: C.dim, fontSize: 15, fontFamily: F.semi },
   });

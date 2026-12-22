@@ -4,7 +4,7 @@
 // The main thing: every achievement has its OWN silhouette. Before, they differed
 // only by the number of identical dots, and from a distance looked like one badge.
 // Now the silhouette reads even in gray: a seed, a book, a tower, a crown, a comet.
-import Svg, { Circle, Path, Rect, Polygon } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 const S = (c, w = 1.8) => ({
   fill: 'none',

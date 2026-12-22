@@ -1,510 +1,312 @@
-// LinguaLens proxy server: holds the API keys itself, the app never sees the keys.
-// Start:  npm start   (reads settings from .env)
-// No external dependencies: only Node 20+ is needed.
-
+// LinguaLens server: holds the AI keys (the app never sees them), accounts, dictionary sync,
+// quotas, subscription checks and product metrics.
+// Start: npm start (reads settings from .env). No external dependencies, Node 20+.
+const env = require('./env'); // first: the other modules read the settings when they load
 const http = require('http');
 const os = require('os');
+const crypto = require('crypto');
 const store = require('./store');
 const auth = require('./auth');
+const ai = require('./ai');
+const subs = require('./subs');
+const quota = require('./quota');
+const vault = require('./sync');
+const kpi = require('./kpi');
+const legal = require('./legal');
 const words = require('./words');
+const { hit, clientIp } = require('./limits');
 
-// Load server/.env if it exists (local run).
-// In the cloud (Cloud Run) the variables come from the environment, so the file is not needed.
-try {
-  const envText = require('fs').readFileSync(require('path').join(__dirname, '.env'), 'utf8');
-  for (const line of envText.split('\n')) {
-    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.+?)\s*$/);
-    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
-  }
-} catch (_) {}
-
-const PORT = Number(process.env.PORT || 3000);
-const PROVIDER = (process.env.PROVIDER || 'gemini').toLowerCase();
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
-
-// Protection of the public server:
-// APP_TOKEN is a secret known only to the app (it sends it in the x-app-token header).
-//   If it is not set, the check is turned off (convenient for local development).
-const APP_TOKEN = process.env.APP_TOKEN || '';
-// Limit of scans from one IP address per minute (protection against abuse).
-const RATE_PER_MIN = Number(process.env.RATE_PER_MIN || 20);
-// Sign-in attempts are limited separately and much more strictly. The general limit of 20/min
-// would allow 28,800 password attempts per day from one IP, which is enough to
-// guess a weak password. Ten per 15 minutes makes brute force pointless.
-const AUTH_TRIES = 10;
-const AUTH_WINDOW = 15 * 60 * 1000;
-const authHits = new Map();
-
-function authRateLimited(key) {
-  const now = Date.now();
-  const arr = (authHits.get(key) || []).filter((t) => now - t < AUTH_WINDOW);
-  arr.push(now);
-  authHits.set(key, arr);
-  // we do not let the map grow without bound: that is also a vector (memory exhaustion)
-  if (authHits.size > 5000) {
-    for (const [k, v] of authHits) if (!v.length || now - v[v.length - 1] > AUTH_WINDOW) authHits.delete(k);
-  }
-  return arr.length > AUTH_TRIES;
-}
-
-// A simple per-IP request counter (in memory, a 60 s sliding window).
-const hits = new Map();
-function rateLimited(ip) {
-  const now = Date.now();
-  const arr = (hits.get(ip) || []).filter((t) => now - t < 60000);
-  arr.push(now);
-  hits.set(ip, arr);
-  // every now and then we clean old entries so that the map does not grow
-  if (hits.size > 5000) {
-    for (const [k, v] of hits) if (!v.some((t) => now - t < 60000)) hits.delete(k);
-  }
-  return arr.length > RATE_PER_MIN;
-}
-function clientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  return (xff ? String(xff).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
-}
-
-const LANG_NAMES = {
-  en: 'English',
-  uk: 'Ukrainian',
-  de: 'German',
-  es: 'Spanish',
-  fr: 'French',
-  it: 'Italian',
-  pl: 'Polish',
-  pt: 'Portuguese',
-  nl: 'Dutch',
-  cs: 'Czech',
-  sk: 'Slovak',
-  ro: 'Romanian',
-  hu: 'Hungarian',
-  el: 'Greek',
-  sv: 'Swedish',
-  da: 'Danish',
-  no: 'Norwegian',
-  fi: 'Finnish',
-  tr: 'Turkish',
-  ru: 'Russian',
-  ja: 'Japanese',
-  ko: 'Korean',
-  zh: 'Chinese (Simplified)',
-  ar: 'Arabic',
-  he: 'Hebrew',
-  hi: 'Hindi',
-  th: 'Thai',
-  vi: 'Vietnamese',
-  id: 'Indonesian',
+const MIN = 60000;
+const HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
 };
 
-function buildPrompt(lang, nativeLang) {
-  const L = LANG_NAMES[lang] || 'English';
-  const N = LANG_NAMES[nativeLang] || 'Ukrainian';
-  return `You are the recognition engine inside a language-learning app.
-The user is learning ${L}; their native language is ${N}.
-Identify the single most prominent object in the photo.
-Reply with ONLY minified JSON, no markdown, no extra text:
-{"word":"<specific common ${L} name of the object, lowercase, 1-3 words>","ipa":"<IPA transcription of that ${L} word>","translation":"<translation of the word into ${N}>","example":"<one short natural ${L} sentence using the word>","example_translation":"<translation of that sentence into ${N}>","box":[<ymin>,<xmin>,<ymax>,<xmax>],"outline":[[<y>,<x>],...]}
-Prefer specific but commonly used words (e.g. "mug", not "container").
-"box" is the tight bounding box of that object, four integers 0-1000,
-normalised to the image (y first, like Gemini spatial output). The app crops
-the object out of the photo by this box, so the box must hug the object
-tightly — no extra background, no cropping off parts of it.
-"outline" is the object's silhouette as a closed polygon: 10 to 24 points,
-each [y,x] with integers 0-1000 normalised to the WHOLE image, walking the
-visible edge of the object clockwise. The app uses it to cut the object away
-from its background, so follow the real contour — not the bounding box.
-If no clear object is visible, return {"word":"unknown"}.`;
-}
-
-function parseModelJson(text) {
-  const cleaned = String(text || '')
-    .trim()
-    .replace(/^```(json)?/i, '')
-    .replace(/```$/, '')
-    .trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch (_) {
-    const m = cleaned.match(/\{[\s\S]*\}/);
-    if (m) {
-      try {
-        return JSON.parse(m[0]);
-      } catch (_) {}
-    }
-  }
-  return null;
-}
-
-// fetch with a 45 s timeout and one retry on 503 (AI overload)
-async function fetchAI(url, options) {
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(url, { ...options, signal: AbortSignal.timeout(45000) });
-    if (res.status === 503 && attempt === 1) {
-      console.log('  503 від AI, повтор через 2с…');
-      await new Promise((r) => setTimeout(r, 2000));
-      continue;
-    }
-    return res;
+class HttpError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
   }
 }
 
-async function callAnthropic(base64, prompt) {
-  if (!ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY не заданий у .env');
-  const res = await fetchAI('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: ANTHROPIC_MODEL,
-      max_tokens: 400,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: base64 } },
-            { type: 'text', text: prompt },
-          ],
-        },
-      ],
-    }),
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  if (res.headersSent || res.destroyed) return;
+  res.writeHead(status, {
+    'content-type': type,
+    'cache-control': 'no-store',
+    // Only for diagnostics from a browser. No cookies are used, so '*' gives nothing away.
+    'Access-Control-Allow-Origin': '*',
+    ...HEADERS,
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error('Anthropic ' + res.status + ': ' + body.slice(0, 300));
-  }
-  const data = await res.json();
-  return parseModelJson(data?.content?.[0]?.text);
+  res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 
-async function callGemini(base64, prompt) {
-  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY не заданий у .env');
-  const url =
-    'https://generativelanguage.googleapis.com/v1beta/models/' +
-    GEMINI_MODEL +
-    ':generateContent?key=' +
-    GEMINI_API_KEY;
-  const res = await fetchAI(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { inline_data: { mime_type: 'image/jpeg', data: base64 } },
-            { text: prompt },
-          ],
-        },
-      ],
-      generationConfig: {
-        response_mime_type: 'application/json',
-        // without this the model "thinks" for 40-180 s; minimal = almost instant
-        thinkingConfig: { thinkingLevel: 'minimal' },
-      },
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    if (res.status === 429) throw new Error('Gemini: вичерпано безкоштовний ліміт (429). Спробуй за хвилину.');
-    throw new Error('Gemini ' + res.status + ': ' + body.slice(0, 300));
-  }
-  const data = await res.json();
-  return parseModelJson(data?.candidates?.[0]?.content?.parts?.[0]?.text);
-}
-
-// A text request to the AI (without a photo), for translating the "word of the day".
-async function callTextAI(prompt) {
-  if (PROVIDER === 'anthropic') {
-    const res = await fetchAI('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: ANTHROPIC_MODEL,
-        max_tokens: 400,
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-      }),
-    });
-    if (!res.ok) throw new Error('Anthropic ' + res.status);
-    const d = await res.json();
-    return parseModelJson(d?.content?.[0]?.text);
-  }
-  const url =
-    'https://generativelanguage.googleapis.com/v1beta/models/' +
-    GEMINI_MODEL +
-    ':generateContent?key=' +
-    GEMINI_API_KEY;
-  const res = await fetchAI(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        response_mime_type: 'application/json',
-        thinkingConfig: { thinkingLevel: 'minimal' },
-      },
-    }),
-  });
-  if (!res.ok) throw new Error('Gemini ' + res.status);
-  const d = await res.json();
-  return parseModelJson(d?.candidates?.[0]?.content?.parts?.[0]?.text);
-}
-
-// Translation of the word of the day with a cache (so as not to spend quota on identical pairs)
-async function translateWord(enWord, lang, nativeLang) {
-  const key = `${enWord}|${lang}|${nativeLang}`;
-  const cached = await store.get('wordCache', key.replace(/[^\w|-]/g, '_'));
-  if (cached && cached.word) return cached;
-
-  const L = LANG_NAMES[lang] || 'English';
-  const N = LANG_NAMES[nativeLang] || 'Ukrainian';
-  const prompt =
-    `Translate the English concept "${enWord}" for a language learner.\n` +
-    `Target language: ${L}. Learner's native language: ${N}.\n` +
-    `Reply with ONLY minified JSON, no markdown:\n` +
-    `{"word":"<the word in ${L}, lowercase>","ipa":"<IPA of that ${L} word>",` +
-    `"translation":"<the word in ${N}>","example":"<one short natural ${L} sentence using it>",` +
-    `"example_translation":"<that sentence in ${N}>"}`;
-
-  const parsed = await callTextAI(prompt);
-  if (!parsed || !parsed.word) throw new Error('bad translation');
-  const out = {
-    word: String(parsed.word).toLowerCase(),
-    ipa: parsed.ipa || '',
-    translation: parsed.translation || '',
-    example: parsed.example || '',
-    example_translation: parsed.example_translation || '',
-    source: enWord,
-  };
-  await store.put('wordCache', key.replace(/[^\w|-]/g, '_'), out);
-  return out;
-}
-
-function readBody(req, limit) {
+// Reads a JSON object. Too large: we stop keeping the data but let the request finish,
+// because destroying the socket gives the app "no internet" instead of a clear answer.
+function readJson(req, limit) {
   return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > limit) {
+      req.resume();
+      return reject(new HttpError(413, 'TOO_LARGE'));
+    }
     let size = 0;
-    const chunks = [];
+    let chunks = [];
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        reject(new Error('TOO_LARGE'));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
+        chunks = [];
+        reject(new HttpError(413, 'TOO_LARGE'));
+        if (size > limit * 4) req.destroy();
+      } else chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    req.on('end', () => {
+      try {
+        const o = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (!o || typeof o !== 'object' || Array.isArray(o)) throw 0;
+        resolve(o);
+      } catch (_) {
+        reject(new HttpError(400, 'BAD_JSON'));
+      }
+    });
+    req.on('error', () => reject(new HttpError(400, 'BAD_REQUEST')));
   });
 }
 
-function json(res, status, obj) {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    ...SECURITY_HEADERS,
-    // A mobile app has no Origin, so CORS is needed here only for
-    // local diagnostics from a browser. We allow it, but without credentials:
-    // cookies and authorization do not pass with '*' according to the specification.
-    'Access-Control-Allow-Origin': '*',
-  });
-  res.end(JSON.stringify(obj));
+const sameSecret = (a, b) => {
+  const h = (x) => crypto.createHash('sha256').update(String(x)).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+};
+
+// A random id created by the app on the first launch. Stored only as a hash.
+function deviceOf(req) {
+  const id = req.headers['x-device-id'];
+  return typeof id === 'string' && /^[\w-]{16,64}$/.test(id)
+    ? 'd_' + crypto.createHash('sha256').update(id).digest('hex').slice(0, 32)
+    : null;
 }
 
-const server = http.createServer(async (req, res) => {
-  // CORS + Private Network Access preflight (allows requests from a browser to localhost)
+const checkApp = (req) => {
+  if (env.APP_TOKEN && !sameSecret(req.headers['x-app-token'] || '', env.APP_TOKEN)) throw new HttpError(401, 'NO_ACCESS');
+};
+
+// Who is asking: an account, or an installation without one
+async function caller(req) {
+  const user = await auth.userFromRequest(req);
+  // A session was sent but it is no longer valid: say so instead of quietly treating
+  // the person as a guest, otherwise the app never learns that it has to sign in again.
+  if (!user && req.headers.authorization) throw new HttpError(401, 'UNAUTHORIZED');
+  if (!user) checkApp(req);
+  const device = deviceOf(req);
+  if (!user && !device) throw new HttpError(401, 'NO_ACCESS');
+  return { user, device, principal: user ? 'u_' + user.id : device };
+}
+async function needUser(req) {
+  const user = await auth.userFromRequest(req);
+  if (!user) throw new HttpError(401, 'UNAUTHORIZED');
+  return user;
+}
+const limit = (key, max, ms = MIN, code = 'RATE') => {
+  if (hit(key, max, ms)) throw new HttpError(429, code);
+};
+
+// Sign-in: a wide limit per address (a dormitory shares one IP), a strict one per email.
+async function authRoute(req, action) {
+  checkApp(req);
+  limit('auth:' + clientIp(req), 30, 15 * MIN, 'TOO_MANY_ATTEMPTS');
+  const body = await readJson(req, 4096);
+  const email = String(body.email || '').trim().toLowerCase().slice(0, 200);
+  limit(`auth:${req.url.split('?')[0]}:${email}`, action === auth.forgot ? 3 : 10, 15 * MIN, 'TOO_MANY_ATTEMPTS');
+  const r = await action(body);
+  return r.error ? [r.status, { error: r.error }] : [200, r];
+}
+
+const routes = {
+  'GET /health': async () => [200, { ok: true, provider: env.PROVIDER, store: store.MODE }],
+
+  'POST /auth/register': (req) => authRoute(req, auth.register),
+  'POST /auth/login': (req) => authRoute(req, auth.login),
+  'POST /auth/forgot': (req) => authRoute(req, auth.forgot),
+  'POST /auth/reset': (req) => authRoute(req, auth.reset),
+
+  'GET /me': async (req) => [200, { user: auth.publicUser(await needUser(req)) }],
+  'PATCH /me': async (req) => {
+    const user = await needUser(req);
+    return [200, { user: await auth.updateProfile(user, await readJson(req, 4096)) }];
+  },
+  // App Store Guideline 5.1.1(v): an account created in the app is deleted in the app.
+  // The data goes first: if it fails midway, the person can still sign in and repeat.
+  'DELETE /me': async (req) => {
+    const user = await needUser(req);
+    await vault.wipe(user.id);
+    await store.del('subs', 'u_' + user.id);
+    await auth.remove(user);
+    return [200, { ok: true }];
+  },
+
+  'POST /sync': async (req) => {
+    const user = await needUser(req);
+    limit('sync:' + user.id, 30);
+    return [200, await vault.sync(user.id, await readJson(req, 3 * 1024 * 1024))];
+  },
+
+  // ?days=7&lang=en&native=uk&from=2026-07-21 (from = the user's local date)
+  'GET /word-of-day': async (req, q) => {
+    const who = await caller(req);
+    limit('wod:' + who.principal, 20);
+    limit('wod:' + clientIp(req), 60);
+    const days = Math.min(Math.max(Math.trunc(Number(q.get('days'))) || 7, 1), 14);
+    const lang = ai.isLang(q.get('lang')) ? q.get('lang') : 'en';
+    const native = ai.isLang(q.get('native')) ? q.get('native') : 'uk';
+    const from = Date.parse(quota.localDay(q.get('from')));
+    const seed = who.user?.seed || who.principal;
+    const list = await Promise.all(
+      Array.from({ length: days }, async (_, i) => {
+        const date = quota.utcDay(from + i * 86400000);
+        try {
+          return { date, ...(await ai.translateWord(words.wordForDay(seed, date), lang, native)) };
+        } catch (e) {
+          console.error('word-of-day:', e.message);
+          return null; // a card without a translation is worse than no card: the app asks again later
+        }
+      })
+    );
+    const ready = list.filter(Boolean);
+    return ready.length ? [200, { words: ready }] : [503, { error: 'BUSY' }];
+  },
+
+  'POST /scan': async (req) => {
+    const t0 = Date.now();
+    const who = await caller(req);
+    limit('scan:' + clientIp(req), env.RATE_PER_MIN);
+    limit('tries:' + who.principal, 400, 24 * 60 * MIN); // empty scans are free for the person, not for us
+    if (!who.user) limit('scanday:' + clientIp(req), 300, 24 * 60 * MIN); // many "devices" behind one address
+    // The app sends a 1024 px JPEG, 150-400 KB in base64
+    const body = await readJson(req, 4 * 1024 * 1024);
+    if (typeof body.image !== 'string' || !body.image.startsWith('/9j/') || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.image)) {
+      return [400, { error: 'BAD_IMAGE' }];
+    }
+    const lang = ai.isLang(body.lang) ? body.lang : 'en';
+    const native = ai.isLang(body.nativeLang) ? body.nativeLang : 'uk';
+
+    const sub = await subs.status([who.principal, who.device]);
+    const ticket = await quota.take(who.principal, quota.localDay(body.day), sub.pro);
+    if (ticket.denied === 'SCAN_LIMIT') return [402, { error: 'SCAN_LIMIT' }];
+    if (ticket.denied) return [ticket.denied === 'RATE' ? 429 : 503, { error: ticket.denied }];
+
+    let result = null;
+    try {
+      result = await ai.recognize(body.image, lang, native);
+    } finally {
+      // The person pays with a scan only for a recognized word
+      if (!result) await ticket.refund().catch((e) => console.error('refund:', e.message));
+    }
+    console.log(`scan ${lang}->${native} ${Date.now() - t0}ms ${result ? 'ok' : 'empty'}`);
+    return result ? [200, { ...result, scansLeft: ticket.left }] : [422, { error: 'NO_OBJECT' }];
+  },
+
+  'GET /subscription': async (req) => {
+    const who = await caller(req);
+    return [200, await subs.status([who.principal, who.device])];
+  },
+  'POST /subscription': async (req) => {
+    const who = await caller(req);
+    limit('sub:' + who.principal, 20);
+    const { transactions } = await readJson(req, 256 * 1024);
+    const r = await subs.submit(who.principal, transactions);
+    // also on the installation: Pro must not vanish when the person signs out
+    if (who.user && who.device && r.verified) await subs.submit(who.device, transactions);
+    return [200, r];
+  },
+  // The URL for App Store Connect -> App Store Server Notifications (version 2)
+  'POST /appstore/notifications': async (req) => {
+    const { signedPayload } = await readJson(req, 256 * 1024);
+    let ok = false;
+    try {
+      ok = await subs.notification(signedPayload);
+    } catch (e) {
+      // our own failure: Apple retries on 5xx. A bad signature: there is nothing to retry.
+      if (/firestore|metadata|fetch|abort/i.test(e.message)) throw e;
+      console.warn('app store notification rejected:', e.message);
+      return [400, { error: 'BAD_SIGNATURE' }];
+    }
+    return [200, { ok }];
+  },
+
+  'POST /events': async (req) => {
+    checkApp(req);
+    const device = deviceOf(req);
+    if (!device) throw new HttpError(401, 'NO_ACCESS');
+    limit('ev:' + device, 20);
+    limit('ev:' + clientIp(req), 120);
+    await kpi.track(device, await readJson(req, 64 * 1024));
+    return [200, { ok: true }];
+  },
+  // curl -H "authorization: Bearer $ADMIN_TOKEN" https://.../admin/kpi?from=2027-01-01
+  'GET /admin/kpi': async (req, q) => {
+    limit('admin:' + clientIp(req), 10);
+    if (!env.ADMIN_TOKEN || !sameSecret(req.headers.authorization || '', 'Bearer ' + env.ADMIN_TOKEN)) throw new HttpError(401, 'NO_ACCESS');
+    return [200, await kpi.report(q.get('from') || '')];
+  },
+};
+
+async function handle(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'content-type, authorization, x-app-token',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'content-type, authorization, x-app-token, x-device-id',
       'Access-Control-Allow-Private-Network': 'true',
       'Access-Control-Max-Age': '600',
     });
     return res.end();
   }
-  if (req.method === 'GET' && req.url === '/health') {
-    return json(res, 200, { ok: true, provider: PROVIDER, store: store.MODE });
+  try {
+    const [path, query = ''] = req.url.split('?');
+    const q = new URLSearchParams(query);
+    if (req.method === 'GET') {
+      const html = legal.page(path.slice(1), q.get('lang') || String(req.headers['accept-language'] || '').slice(0, 2));
+      if (html) return send(res, 200, html, 'text/html; charset=utf-8');
+    }
+    const key = req.method + ' ' + path;
+    if (!Object.hasOwn(routes, key)) return send(res, 404, { error: 'NOT_FOUND' });
+    const [status, body] = await routes[key](req, q);
+    send(res, status, body);
+  } catch (e) {
+    if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+    // Details go to the log only: provider errors contain project ids and quotas
+    console.error(req.method, req.url.split('?')[0], e.message);
+    if (e.code === 'AI_TIMEOUT') return send(res, 504, { error: 'AI_TIMEOUT' });
+    if (String(e.code).startsWith('AI_')) return send(res, 502, { error: e.code });
+    send(res, 500, { error: 'SERVER_ERROR' });
   }
+}
 
-  // ---------- AUTHORIZATION ----------
-  if (req.method === 'POST' && (req.url === '/auth/register' || req.url === '/auth/login')) {
-    if (authRateLimited(clientIp(req))) {
-      return json(res, 429, { error: 'TOO_MANY_ATTEMPTS' });
-    }
-    // The sign-in body is small. 64 KB for an email + password is a gift to an attacker,
-    // 4 KB is more than enough.
+const server = http.createServer(handle);
+server.requestTimeout = 60000;
 
-    try {
-      const body = JSON.parse((await readBody(req, 4 * 1024)) || '{}');
-      const result =
-        req.url === '/auth/register' ? await auth.register(body) : await auth.login(body);
-      if (result.error) return json(res, result.status || 400, { error: result.error });
-      // We do not write the email to the logs: more people can see Cloud Run logs than the database.
-      console.log(new Date().toISOString(), req.url, '→ ok');
-      return json(res, 200, result);
-    } catch (e) {
-      console.error('auth error:', e.message);
-      return json(res, 500, { error: 'SERVER_ERROR' });
-    }
+if (require.main === module) {
+  const problems = env.productionProblems();
+  if (env.IS_CLOUD && problems.length) {
+    console.error('Refusing to start in the cloud. Missing: ' + problems.join('; '));
+    process.exit(1);
   }
-
-  // ---------- PROFILE ----------
-  if (req.url === '/me' && (req.method === 'GET' || req.method === 'PATCH')) {
-    const user = await auth.userFromRequest(req).catch(() => null);
-    if (!user) return json(res, 401, { error: 'UNAUTHORIZED' });
-    if (req.method === 'GET') return json(res, 200, { user: auth.publicUser(user) });
-    try {
-      const patch = JSON.parse((await readBody(req, 16 * 1024)) || '{}');
-      const updated = await auth.updateProfile(user, patch);
-      return json(res, 200, { user: updated });
-    } catch (e) {
-      return json(res, 500, { error: 'SERVER_ERROR' });
+  if (env.IS_CLOUD && !env.ADMIN_TOKEN) console.warn('ADMIN_TOKEN is not set: /admin/kpi is closed');
+  process.on('unhandledRejection', (e) => console.error('unhandledRejection', e));
+  // Cloud Run sends SIGTERM before stopping: finish the scans that are in progress
+  process.on('SIGTERM', () => {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 9000).unref();
+  });
+  server.listen(env.PORT, '0.0.0.0', () => {
+    console.log(`LinguaLens server: ${env.PROVIDER}, ${store.MODE}, port ${env.PORT}`);
+    if (env.IS_CLOUD) return;
+    for (const net of Object.values(os.networkInterfaces()).flat()) {
+      if (net.family === 'IPv4' && !net.internal) console.log(`  Wi-Fi: http://${net.address}:${env.PORT}`);
     }
-  }
+    console.log(`  check: http://localhost:${env.PORT}/health`);
+  });
+}
 
-  // ---------- WORD OF THE DAY ----------
-  // GET /word-of-day?days=7&lang=en&native=uk  (a Bearer token is required)
-  if (req.method === 'GET' && req.url.startsWith('/word-of-day')) {
-    const user = await auth.userFromRequest(req).catch(() => null);
-    if (!user) return json(res, 401, { error: 'UNAUTHORIZED' });
-    if (rateLimited('wod:' + clientIp(req))) {
-      return json(res, 429, { error: 'Забагато запитів.' });
-    }
-    try {
-      const url = new URL(req.url, 'http://x');
-      const days = Math.min(Math.max(Number(url.searchParams.get('days') || 7), 1), 14);
-      const lang = LANG_NAMES[url.searchParams.get('lang')] ? url.searchParams.get('lang') : 'en';
-      const native = LANG_NAMES[url.searchParams.get('native')]
-        ? url.searchParams.get('native')
-        : 'uk';
-
-      const out = [];
-      for (let i = 0; i < days; i++) {
-        const en = words.wordForDay(user.seed || user.id, i);
-        try {
-          const w = await translateWord(en, lang, native);
-          out.push({ date: words.dateKey(i), ...w });
-        } catch (_) {
-          // if the AI is unavailable, we return at least the English word
-          out.push({ date: words.dateKey(i), word: en, ipa: '', translation: '', example: '', example_translation: '', source: en });
-        }
-      }
-      console.log(new Date().toISOString(), 'word-of-day', lang + '→' + native, out.length + 'д');
-      return json(res, 200, { words: out });
-    } catch (e) {
-      console.error('word-of-day error:', e.message);
-      return json(res, 500, { error: 'SERVER_ERROR' });
-    }
-  }
-
-  if (req.method === 'POST' && req.url === '/scan') {
-    const t0 = Date.now();
-    // 1) access: either an authorized user or the app's shared token
-    const scanUser = await auth.userFromRequest(req).catch(() => null);
-    if (!scanUser && APP_TOKEN && req.headers['x-app-token'] !== APP_TOKEN) {
-      return json(res, 401, { error: 'Немає доступу.' });
-    }
-    // 2) per-IP limit
-    if (rateLimited(clientIp(req))) {
-      return json(res, 429, { error: 'Забагато запитів. Зачекай хвилинку.' });
-    }
-    try {
-      // The app sends a 1024px/JPEG frame ≈ 150-400 KB in base64. A 15 MB limit
-      // allowed throwing heavy bodies at the server; 4 MB is plenty.
-      const raw = await readBody(req, 4 * 1024 * 1024);
-      const body = JSON.parse(raw || '{}');
-      const image = body.image;
-      if (!image || typeof image !== 'string') {
-        return json(res, 400, { error: 'Поле "image" (base64 JPEG) обовʼязкове' });
-      }
-      const lang = LANG_NAMES[body.lang] ? body.lang : 'en';
-      const nativeLang = LANG_NAMES[body.nativeLang] ? body.nativeLang : 'uk';
-      const prompt = buildPrompt(lang, nativeLang);
-
-      const parsed =
-        PROVIDER === 'anthropic'
-          ? await callAnthropic(image, prompt)
-          : await callGemini(image, prompt);
-
-      if (!parsed || !parsed.word) {
-        return json(res, 502, { error: 'Модель повернула нерозбірливу відповідь. Спробуй ще раз.' });
-      }
-      if (parsed.word === 'unknown') {
-        return json(res, 422, { error: "Не бачу чіткого об'єкта. Наведи камеру ближче." });
-      }
-
-      // Object box: 4 integers 0-1000 in the order y1,x1,y2,x2 (as in Gemini).
-      // The app crops the frame with it to get the object itself without the background: a screenshot
-      // of the whole screen looks like an accidental screen capture and loses the style.
-      const box = Array.isArray(parsed.box) && parsed.box.length === 4
-        ? parsed.box.map((v) => Math.max(0, Math.min(1000, Math.round(Number(v) || 0))))
-        : null;
-      const validBox = box && box[2] > box[0] + 40 && box[3] > box[1] + 40 ? box : null;
-
-      // Object silhouette. We accept only a sensible polygon: fewer than 6 points is
-      // not an outline but a triangle; more than 40 means the model started making things up.
-      const rawOutline = Array.isArray(parsed.outline) ? parsed.outline : null;
-      const outline =
-        rawOutline && rawOutline.length >= 6 && rawOutline.length <= 40
-          ? rawOutline
-              .filter((p) => Array.isArray(p) && p.length === 2)
-              .map(([y, x]) => [
-                Math.max(0, Math.min(1000, Math.round(Number(y) || 0))),
-                Math.max(0, Math.min(1000, Math.round(Number(x) || 0))),
-              ])
-          : null;
-      const validOutline = outline && outline.length >= 6 ? outline : null;
-
-      const result = {
-        word: String(parsed.word).toLowerCase(),
-        ipa: parsed.ipa || '',
-        translation: parsed.translation || '',
-        example: parsed.example || '',
-        example_translation: parsed.example_translation || '',
-        box: validBox,
-        outline: validOutline,
-      };
-      console.log(
-        new Date().toISOString(),
-        PROVIDER,
-        lang + '→' + nativeLang,
-        Math.round((Date.now() - t0) / 100) / 10 + 's',
-        '→',
-        result.word
-      );
-      return json(res, 200, result);
-    } catch (e) {
-      if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-        console.error(new Date().toISOString(), 'TIMEOUT 45s');
-        return json(res, 504, { error: 'AI відповідає надто довго. Спробуй ще раз.' });
-      }
-      if (e.message === 'TOO_LARGE') return json(res, 413, { error: 'Фото завелике' });
-      console.error(new Date().toISOString(), 'ERROR:', e.message);
-      return json(res, 502, { error: e.message });
-    }
-  }
-
-  json(res, 404, { error: 'Not found' });
-});
-
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('LinguaLens server запущено. Провайдер: ' + PROVIDER);
-  const nets = os.networkInterfaces();
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name] || []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        console.log('  → у Wi-Fi мережі: http://' + net.address + ':' + PORT);
-      }
-    }
-  }
-  console.log('  → перевірка: відкрий у браузері http://localhost:' + PORT + '/health');
-});
+module.exports = { server };

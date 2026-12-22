@@ -1,6 +1,6 @@
 // Icons for the paywall: our own vectors in the style of the rest of the set.
 // A 24 grid, 1.8 stroke, round caps. No ready-made pictures from outside.
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 
 const S = (c, w = 1.8) => ({
   fill: 'none',
