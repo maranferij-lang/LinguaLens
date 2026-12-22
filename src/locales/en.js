@@ -75,7 +75,8 @@ export default {
   analytics: 'Help improve the app', analyticsHint: 'Usage counters and crash reports. No words, photos or email.',
   aiRevoke: 'Stop sending photos to AI',
   clearDict: 'Erase all words', clearTitle: 'Erase all words?', clearMsg: { one: '{n} word will be deleted forever.', many: 'All {n} words will be deleted forever.' },
-  clearEverywhere: 'They will also disappear from your account and your other devices.', clear: 'Erase',
+  clearEverywhere: 'The copy in your account and on your other devices will be deleted too.',
+  clearPhone: 'The words will be deleted from this phone. What is already in your account stays there and comes back when you sign in.', clear: 'Erase',
   about: 'About', replayOnb: 'Watch the intro again', privacy: 'Privacy Policy', terms: 'Terms of Use', support: 'Support', checkConn: 'Check connection',
 
   // sign in

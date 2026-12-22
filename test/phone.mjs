@@ -12,16 +12,31 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const realFetch = (...a) => globalThis.fetch(...a);
 
 let count = 0;
-export async function makePhone({ disk = {}, keychain = {}, locale = 'uk' } = {}) {
+export async function makePhone({ disk = {}, keychain = {}, files = new Set(), locale = 'uk', keychainMs = 0 } = {}) {
   const name = 'p' + ++count;
-  // Native calls take time and are executed one after another
+  // A closed app gets no answers and changes nothing any more
+  const alive = async (x) => (p.closed ? new Promise(() => {}) : x);
+  const wrote = () => { if (++p.writes === p.closeAfter) p.closed = true; };
+  // Storage calls take time and are executed one after another
   let queue = Promise.resolve();
-  const native = (f) => (...a) => (queue = queue.then(() => sleep(1)).then(() => f(...a)));
+  const storage = (f, write) => (...a) => (queue = queue.then(() => sleep(1)).then(alive).then(() => {
+    const r = f(...a);
+    if (write) wrote();
+    return r;
+  }));
+  const secure = (f, write) => async (...a) => {
+    await alive(sleep(keychainMs));
+    const r = await alive(f(...a));
+    if (write) wrote();
+    return r;
+  };
 
   const p = {
-    disk, keychain,
-    alerts: [], files: new Set(), notifications: new Map(), sent: [],
+    disk, keychain, files,
+    writes: 0, closeAfter: 0, closed: false, // the app is closed right after this write to the disk or the keychain
+    alerts: [], notifications: new Map(), sent: [],
     offline: false, // true: no connection
+    hold: null, // (url) => a promise: the request waits for it
     loseAnswer: null, // (url, options) => true: the request arrives, the answer does not
     allowed: 'granted', // notifications: granted | ask
     store: { owned: [], next: null, syncFails: false }, // what this Apple ID has; what "Buy" gives
@@ -57,9 +72,11 @@ export async function makePhone({ disk = {}, keychain = {}, locale = 'uk' } = {}
     setInterval: (f) => minutes.push(f),
     require: (m) => ({ 'expo-iap': iap })[m],
     fetch: async (url, o) => {
+      await alive();
       if (p.offline) throw new Error('no connection');
+      await p.hold?.(String(url));
       p.sent.push({ url: String(url), method: o.method, body: o.body ? JSON.parse(o.body) : null });
-      const res = await realFetch(url, o);
+      const res = await alive(await realFetch(url, o));
       if (p.loseAnswer?.(String(url), o)) throw new Error('connection lost');
       return res;
     },
@@ -73,23 +90,26 @@ export async function makePhone({ disk = {}, keychain = {}, locale = 'uk' } = {}
       'expo-constants': { expoConfig: { version: '1.0.0' } },
       'expo-localization': { getLocales: () => [{ languageCode: locale }] },
       'expo-secure-store': {
-        getItemAsync: async (k) => keychain[k] ?? null,
-        setItemAsync: async (k, v) => { keychain[k] = v; },
-        deleteItemAsync: async (k) => { delete keychain[k]; },
+        getItemAsync: secure((k) => keychain[k] ?? null),
+        setItemAsync: secure((k, v) => { keychain[k] = v; }, true),
+        deleteItemAsync: secure((k) => { delete keychain[k]; }, true),
         AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
       },
       '@react-native-async-storage/async-storage': {
-        getItem: native((k) => disk[k] ?? null),
-        setItem: native((k, v) => { disk[k] = v; }),
-        removeItem: native((k) => { delete disk[k]; }),
+        getItem: storage((k) => disk[k] ?? null),
+        setItem: storage((k, v) => { disk[k] = v; }, true),
+        removeItem: storage((k) => { delete disk[k]; }, true),
       },
       'expo-file-system/legacy': {
         documentDirectory: 'file:///doc/', cacheDirectory: 'file:///cache/',
         makeDirectoryAsync: async () => {},
         moveAsync: async ({ to }) => { p.files.add(to.split('/').pop()); },
-        deleteAsync: async (uri) => { p.files.delete(uri.split('/').pop()); },
+        deleteAsync: async (uri) => { await alive(); p.files.delete(uri.split('/').pop()); },
       },
-      'expo-image-manipulator': { SaveFormat: { JPEG: 'jpeg' } },
+      'expo-image-manipulator': {
+        SaveFormat: { JPEG: 'jpeg' },
+        manipulateAsync: async () => ({ uri: 'file:///cache/x.jpg', width: 3, height: 4, base64: '/9j/AAAA' }),
+      },
       'expo-audio': { setAudioModeAsync: async () => {} },
       'expo-speech': {},
       'expo-notifications': {
@@ -118,14 +138,20 @@ export async function makePhone({ disk = {}, keychain = {}, locale = 'uk' } = {}
   console.error = error;
 
   // Waits until the condition holds, or fails with its text
-  p.until = async (f, ms = 3000) => {
+  p.until = async (f, ms = 8000) => {
     for (const end = Date.now() + ms; !(p.app && f(p.app)); await sleep(5)) {
       if (Date.now() > end) throw new Error(`waited too long for ${f}; words: ${p.words()}`);
     }
   };
+  // Everything has settled: the screen shows what is on the disk, it belongs to the person
+  // who is signed in, and the server has all of it
   p.synced = async () => {
-    await sleep(10); // p.app is what was drawn last
-    await p.until((a) => a.syncState === 'ok' && !a.words.some((w) => w.dirty) && !Object.keys(JSON.parse(disk.ll_sync_v1).deleted).length);
+    await sleep(10);
+    await p.until((a) => {
+      const sync = JSON.parse(disk.ll_sync_v1 || '{}');
+      return a.user && sync.uid === a.user.id && sync.since && !Object.keys(sync.deleted).length &&
+        a.syncState === 'ok' && !a.words.some((w) => w.dirty) && JSON.stringify(a.words) === disk.ll_words_v1;
+    });
   };
   p.words = () => p.app.words.map((w) => w.word + (w.photo ? '+' : '')).sort().join(' ');
   p.id = (word) => p.app.words.find((w) => w.word === word)?.id;
@@ -139,6 +165,15 @@ export async function makePhone({ disk = {}, keychain = {}, locale = 'uk' } = {}
     const user = await (how === 'new' ? auth.register(email, 'password1', 'U') : auth.login(email, 'password1'));
     await p.app.enterAccount(user, how === 'new');
     await sleep(20);
+  };
+  // Closes the app and starts it again
+  p.reopen = (options) => {
+    p.closed = true;
+    return makePhone({ disk: { ...disk }, keychain: { ...keychain }, files: new Set(files), ...options });
+  };
+  p.approve = (purchase) => { // a parent has approved it, or it was renewed
+    p.store.owned = [purchase];
+    listeners.updated(purchase);
   };
   p.signUp = (email) => p.open(email, 'new');
   p.signIn = (email) => p.open(email);

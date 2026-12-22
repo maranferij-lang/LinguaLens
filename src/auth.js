@@ -38,12 +38,13 @@ export const login = async (email, password) => enter(await apiLogin(email, pass
 export const resetPassword = async (email, code, password) => enter(await apiReset(email, code, password));
 export const logout = () => setSession('', null);
 
-export async function deleteAccount() {
+export async function deleteAccount(beforeSignOut) {
   try {
     await apiDeleteAccount();
   } catch (e) {
     if (e.code !== 'ACCOUNT_GONE') throw e; // the previous attempt succeeded, only its answer was lost
   }
+  await beforeSignOut();
   await logout();
 }
 

@@ -4,7 +4,7 @@ import { getLocales } from 'expo-localization';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Linking } from 'react-native';
 import { computeMetrics, evaluate, newlyUnlocked } from './achievements';
-import { apiSync, setDeviceId, setSessionDeadHandler } from './api';
+import { apiAccountGone, apiSync, setDeviceId, setSessionDeadHandler } from './api';
 import * as auth from './auth';
 import { activeDaysOf, localDayKey, streakOf } from './dates.js';
 import { makeT, uiLang } from './i18n';
@@ -17,7 +17,7 @@ import { recognizeShot } from './recognize';
 import { getDeviceId } from './secure';
 import { initAudio } from './speech';
 import { applyReview, dueWords, newSrs } from './srs.js';
-import { KEYS, dropAside, load, loadAside, putAside, save } from './storage';
+import { KEYS, dropAside, load, loadAside, putAside, putSwitch, save } from './storage';
 import { eraseTracking, flush, setTracking, startTracking, track } from './track';
 import {
   DEFAULT_HOUR, cancelTrialReminder, onNotificationTap, permissionState, requestPermission,
@@ -60,7 +60,7 @@ export function useLingua({ openTab }) {
   const [activity, setActivity, activityRef] = useStored(KEYS.activity, {});
   const [stats, setStats, statsRef] = useStored(KEYS.stats, {});
   const [seen, setSeen, seenRef] = useStored(KEYS.seen, []);
-  const [, setSync, syncRef] = useStored(KEYS.sync, NO_SYNC);
+  const [sync, setSync, syncRef] = useStored(KEYS.sync, NO_SYNC);
   const [settings, setSettings, settingsRef] = useStored(KEYS.settings, {
     ...defaultLangs(getLocales()[0]?.languageCode),
     theme: 'system',
@@ -96,20 +96,25 @@ export function useLingua({ openTab }) {
     setSessionDeadHandler(sessionDied);
     (async () => {
       setDeviceId(await getDeviceId());
-      const [w, st, a, ob, stt, sn, sy, us, sb, cache, knownUser, tracked] = await Promise.all([
+      const [w, st, a, ob, stt, sn, sy, us, sb, cache, knownUser, tracked, journal] = await Promise.all([
         load(KEYS.words, []), load(KEYS.settings, null), load(KEYS.activity, {}), load(KEYS.onboarded, 0),
         load(KEYS.stats, {}), load(KEYS.seen, []), load(KEYS.sync, NO_SYNC), load(KEYS.usage, null),
         load(KEYS.sub, { pro: false }), load(KEYS.wod, null), load(KEYS.user, null), load(KEYS.subTracked, {}),
+        load(KEYS.switching, null),
       ]);
       subTracked.current = tracked;
+      // The app was closed while the accounts were being switched: finish it. The owner is written last,
+      // so if it is already the new one, everything else is too.
+      const half = journal && journal.sync.uid !== sy.uid ? journal : null;
       const session = await auth.loadSession(!ob && !knownUser);
-      const moved = await migratePhotos(w);
+      const moved = await migratePhotos(half?.words || w);
       setWords(moved, moved !== w);
       if (st) setSettings((d) => ({ ...d, ...st }), false);
-      setActivity(a, false);
-      setStats(stt, false);
-      setSeen(sn, false);
-      setSync(sy, false);
+      setActivity(half?.activity || a, !!half);
+      setStats(half?.stats || stt, !!half);
+      setSeen(half?.seen || sn, !!half);
+      setSync(half?.sync || sy, !!half);
+      if (journal) save(KEYS.switching, null);
       setUsage(us, false);
       setSub(sb, false);
       setWod((x) => ({ ...x, cache }));
@@ -155,7 +160,8 @@ export function useLingua({ openTab }) {
     });
     const tick = setInterval(() => {
       setNow(Date.now());
-      if (!lastSub.current) refreshSub(); // a purchase or a renewal is still waiting for our server
+      // A purchase is still waiting for our server, or the paid period has just ended: renewed?
+      if (!lastSub.current || (subRef.current.pro && !proNow())) refreshSub();
     }, 60000);
     const offTap = onNotificationTap((type) => {
       track('push_open');
@@ -262,10 +268,12 @@ export function useLingua({ openTab }) {
       return false;
     }
     const id = newId();
+    // Saved while the words on this phone belong to somebody who is not signed in
+    const guest = (userRef.current?.id || null) !== syncRef.current.uid ? { guest: true } : null;
     const kept = photo ? await keepPhoto(photo, id) : null;
     const at = Date.now();
     setWords((list) =>
-      hasWord(list, card.word, card.lang) ? list : [...list, touch({ id, ...card, photo: kept, addedAt: at, srs: newSrs(at) }, at)]
+      hasWord(list, card.word, card.lang) ? list : [...list, touch({ id, ...card, photo: kept, addedAt: at, srs: newSrs(at), ...guest }, at)]
     );
     logActivity();
     const h = new Date().getHours();
@@ -334,7 +342,7 @@ export function useLingua({ openTab }) {
     setScan({ busy: true, error: '', result: null, saved: false });
     try {
       const { card, left } = await recognizeShot(shot, targetLang, nativeLang);
-      if (!proNow()) setUsage((u) => afterScan(u, left));
+      setUsage((u) => afterScan(u, left)); // with Pro too: it may end today
       track('scan_ok', { ms: Date.now() - started });
       setScan({ busy: false, error: '', result: card, saved: hasWord(wordsRef.current, card.word, card.lang) });
       return true;
@@ -382,13 +390,15 @@ export function useLingua({ openTab }) {
 
   async function syncNow() {
     const uid = userRef.current?.id;
-    if (!uid || syncRef.current.uid !== uid) return;
+    if (!uid) return;
+    if (syncRef.current.uid !== uid) return adoptData(uid); // it did not work out at sign-in
     if (syncing.current) return syncSoon();
     syncing.current = true;
     try {
       const sent = makePayload(wordsRef.current, syncRef.current, statsRef.current, activityRef.current);
       const res = await apiSync(sent);
       if (userRef.current?.id !== uid || syncRef.current.uid !== uid) return;
+      if ((syncRef.current.since || 0) !== sent.since) return syncSoon(); // the phone was erased meanwhile and waits for everything
       const before = wordsRef.current;
       const next = applyResponse(before, syncRef.current, sent, res);
       setWords(next.words);
@@ -409,35 +419,61 @@ export function useLingua({ openTab }) {
 
   // Whose words are on this phone. A guest's words join the account. Another person's
   // words are put aside and come back when that person signs in again.
+  const adopting = useRef(Promise.resolve());
   async function adoptData(uid) {
-    const owner = syncRef.current.uid;
-    if (owner !== uid) {
-      const saved = await loadAside(uid);
-      let here;
-      try {
-        do {
-          here = { words: wordsRef.current, activity: activityRef.current, stats: statsRef.current, seen: seenRef.current };
-          if (owner) await putAside(owner, { ...here, sync: syncRef.current });
-        } while (here.words !== wordsRef.current); // a word was added while we were writing
-      } catch (_) {
-        return setSyncFailed(true); // nothing has been touched yet, the next launch repeats it
-      }
-      if (userRef.current?.id !== uid || syncRef.current.uid !== owner) return; // signed out meanwhile
-
-      const mine = saved || { words: [], activity: {}, stats: {}, seen: [] };
-      const guest = owner ? { words: [], activity: {}, stats: {}, seen: [] } : here;
-      const { words: all, deleted } = dedupe([...mine.words, ...guest.words.map((w) => touch(w, w.updatedAt || w.addedAt))]);
-      // All at once: a render in between would count one person's achievements for another
-      setWords(all);
-      setActivity(mergeMax(mine.activity, guest.activity));
-      setStats(mergeMax(mine.stats, guest.stats));
-      setSeen([...new Set([...mine.seen, ...guest.seen])]);
-      setSync({ uid, since: saved?.sync?.since || 0, deleted: { ...saved?.sync?.deleted, ...deleted } });
-      const left = new Set(all.map((w) => w.photo));
-      guest.words.filter((w) => !left.has(w.photo)).forEach((w) => dropPhoto(w.photo));
-      if (saved) await dropAside(uid);
+    const run = adopting.current.then(() => switchOwner(uid)); // never two at once
+    adopting.current = run.catch(() => {});
+    try {
+      await run;
+    } catch (_) {
+      return setSyncFailed(true); // nothing has been touched yet, repeated with the next sync
     }
-    await syncNow();
+    if (syncRef.current.uid === uid) await syncNow();
+  }
+
+  async function switchOwner(uid) {
+    if (userRef.current?.id !== uid) return;
+    let owner = syncRef.current.uid;
+    if (owner === uid) return setWords((list) => (list.some((w) => w.guest) ? list.map(({ guest, ...w }) => w) : list));
+    // Deleted from another phone while this one was signed out: nobody would come back for these words
+    if (owner && (await apiAccountGone(owner)).gone) {
+      setSync(NO_SYNC);
+      owner = null;
+    }
+    const saved = await loadAside(uid);
+    const nothing = { words: [], activity: {}, stats: {}, seen: [] };
+    const mine = saved || nothing;
+    let here, guest, next;
+    do {
+      here = { words: wordsRef.current, activity: activityRef.current, stats: statsRef.current, seen: seenRef.current };
+      if (owner) await putAside(owner, { ...here, words: here.words.filter((w) => !w.guest), sync: syncRef.current });
+      guest = owner ? { ...nothing, words: here.words.filter((w) => w.guest) } : here;
+      const { words: all, deleted } = dedupe([
+        ...mine.words,
+        ...guest.words.map(({ guest: mark, ...w }) => touch(w, w.updatedAt || w.addedAt)),
+      ]);
+      next = {
+        words: all,
+        activity: mergeMax(mine.activity, guest.activity),
+        stats: mergeMax(mine.stats, guest.stats),
+        seen: [...new Set([...mine.seen, ...guest.seen])],
+        sync: { uid, since: saved?.sync?.since || 0, deleted: { ...saved?.sync?.deleted, ...deleted } },
+      };
+      // The five keys below are not written at once. If the app is closed in between, the next launch finishes it.
+      await putSwitch(next);
+    } while (here.words !== wordsRef.current); // a word was added while we were writing
+    if (userRef.current?.id !== uid || syncRef.current.uid !== owner) return save(KEYS.switching, null); // signed out meanwhile
+
+    // All at once: a render in between would count one person's achievements for another. The owner goes last.
+    setWords(next.words);
+    setActivity(next.activity);
+    setStats(next.stats);
+    setSeen(next.seen);
+    setSync(next.sync);
+    const left = new Set(next.words.map((w) => w.photo));
+    guest.words.filter((w) => !left.has(w.photo)).forEach((w) => dropPhoto(w.photo));
+    await save(KEYS.switching, null);
+    if (saved) await dropAside(uid);
   }
 
   // ---------- ACCOUNT ----------
@@ -452,9 +488,9 @@ export function useLingua({ openTab }) {
 
   async function leaveAccount() {
     clearTimeout(syncTimer.current);
-    await auth.logout();
-    setUser(null);
+    setUser(null); // first: whoever asks while the keychain is busy must not see the old account
     setSyncFailed(false);
+    await auth.logout();
     refreshWod();
     refreshSub();
   }
@@ -480,11 +516,13 @@ export function useLingua({ openTab }) {
     clearTimeout(syncTimer.current);
     deleting.current = true;
     try {
-      await auth.deleteAccount();
+      await auth.deleteAccount(() => {
+        disown();
+        return save(KEYS.sync, syncRef.current); // on disk before the token goes
+      });
     } finally {
       deleting.current = false;
     }
-    disown();
     setUser(null);
     refreshWod();
     refreshSub();
@@ -516,9 +554,14 @@ export function useLingua({ openTab }) {
     else cancelTrialReminder();
   }
 
-  // Pro has arrived by itself: the server confirmed it later or a parent approved the purchase
+  // Pro has arrived by itself: the server confirmed it later or a parent approved the purchase.
+  // null: a purchase has arrived, but our server could not be reached.
   async function subArrived(next) {
-    if (next?.pro && !proNow()) setPaywall(null);
+    if (!next) {
+      lastSub.current = 0; // the next minute asks again
+      return;
+    }
+    if (next.pro && !proNow()) setPaywall(null);
     await applySub(next);
   }
 
@@ -562,6 +605,7 @@ export function useLingua({ openTab }) {
       track('restore');
       return 'restored';
     } catch (e) {
+      if (e.status) return 'errGeneric'; // our server, not Apple's
       return e.code === 'OFFLINE' || e.code === 'TIMEOUT' ? 'errOffline' : 'storeOff';
     }
   }
@@ -598,6 +642,7 @@ export function useLingua({ openTab }) {
     pushOn: settings.wodEnabled && pushState === 'granted', setPush, setPushHour,
     scan, setScan, guardScan, recognize, saveScan, closeScan, scansLeft: scansLeft(pro, usage, localDayKey(new Date(now))),
     user, enterAccount, leaveAccount, deleteAccount, updateUser,
+    copyInAccount: !user && !!sync.uid, // signed out, and the account has these words
     syncState: !user ? 'off' : syncFailed ? 'failed' : 'ok',
     sub, pro, paywall, openPaywall, closePaywall: () => setPaywall(null), buy, restore,
   };

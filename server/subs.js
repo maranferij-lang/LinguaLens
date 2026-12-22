@@ -61,7 +61,12 @@ async function submit(principal, list, root) {
   good.sort((a, b) => b.until - a.until);
   if (good[0]) {
     await saveTxn(good[0], principal);
-    await store.put('subs', principal, { txn: good[0].id });
+    // An account may have a longer subscription from another phone with another Apple ID
+    const link = await store.get('subs', principal);
+    const other = link && link.txn !== good[0].id && (await store.get('txns', link.txn));
+    if (!other || !other.owners.includes(principal) || other.until <= good[0].until) {
+      await store.put('subs', principal, { txn: good[0].id });
+    }
   }
   return { ...(await status([principal])), verified: good.length };
 }

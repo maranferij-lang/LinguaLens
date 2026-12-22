@@ -133,6 +133,13 @@ const routes = {
   'POST /auth/reset': (req) => authRoute(req, auth.reset),
 
   'GET /me': async (req) => [200, { user: auth.publicUser(await needUser(req)) }],
+  // Whose words lie on a signed-out phone: does that account still exist?
+  'GET /account-gone': async (req, q) => {
+    await needUser(req);
+    const uid = q.get('uid') || '';
+    if (!/^[\w-]{1,64}$/.test(uid)) throw new HttpError(400, 'BAD_REQUEST');
+    return [200, { gone: !(await store.get('users', uid)) }];
+  },
   'PATCH /me': async (req) => {
     const user = await needUser(req);
     return [200, { user: await auth.updateProfile(user, await readJson(req, 4096)) }];

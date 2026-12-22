@@ -75,7 +75,8 @@ export default {
   analytics: 'Hilf, die App zu verbessern', analyticsHint: 'Nutzungszähler und Absturzberichte. Keine Wörter, Fotos oder E-Mail.',
   aiRevoke: 'Keine Fotos mehr an die KI senden',
   clearDict: 'Alle Wörter löschen', clearTitle: 'Alle Wörter löschen?', clearMsg: { one: '{n} Wort wird endgültig gelöscht.', many: 'Alle {n} Wörter werden endgültig gelöscht.' },
-  clearEverywhere: 'Sie verschwinden auch aus deinem Konto und von deinen anderen Geräten.', clear: 'Löschen',
+  clearEverywhere: 'Auch die Kopie in deinem Konto und auf deinen anderen Geräten wird gelöscht.',
+  clearPhone: 'Die Wörter werden von diesem Handy gelöscht. Was schon in deinem Konto ist, bleibt dort und kommt zurück, wenn du dich anmeldest.', clear: 'Löschen',
   about: 'Über die App', replayOnb: 'Intro nochmal ansehen', privacy: 'Datenschutz', terms: 'Nutzungsbedingungen', support: 'Support', checkConn: 'Verbindung prüfen',
 
   // sign in

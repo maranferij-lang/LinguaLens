@@ -83,6 +83,7 @@ export const apiLogin = (email, password) => post('/auth/login', { email, passwo
 export const apiForgot = (email, lang) => post('/auth/forgot', { email, lang });
 export const apiReset = (email, code, password) => post('/auth/reset', { email, code, password });
 export const apiMe = () => request('/me');
+export const apiAccountGone = (uid) => request('/account-gone?uid=' + uid);
 export const apiUpdateProfile = (patch) => request('/me', { method: 'PATCH', body: patch });
 export const apiDeleteAccount = () => request('/me', { method: 'DELETE', timeout: 40000 });
 

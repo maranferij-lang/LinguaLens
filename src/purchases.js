@@ -42,11 +42,13 @@ async function arrived(purchases) {
     if (waiting) settle('resolve', sub);
     else onChange(sub);
   } catch (e) {
-    settle('reject', e);
+    if (waiting) settle('reject', e);
+    else onChange(null);
   }
 }
 
-// onChange(sub): the state changed by itself (a renewal, Ask to Buy approved by a parent)
+// onChange(sub): the state changed by itself (a renewal, Ask to Buy approved by a parent).
+// onChange(null): it did, but our server could not be reached.
 export function connectStore(callback) {
   onChange = callback;
   if (!iap) return Promise.resolve(false);

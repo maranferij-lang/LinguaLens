@@ -20,6 +20,7 @@ after(async () => {
   setTimeout(() => process.exit(), 100).unref(); // timers of the phones
 });
 beforeEach(() => limits.reset());
+setInterval(() => limits.reset(), 50).unref(); // all phones share one address
 
 let n = 0;
 const email = () => `app${++n}@example.com`;
@@ -60,6 +61,207 @@ test('the account was deleted on another phone: the words stay and join a new ac
   await b.signUp(me);
   await b.synced();
   assert.equal(b.words(), 'cup lamp');
+});
+
+test('the same is found out at launch, with a slow keychain', async () => {
+  for (const keychainMs of [0, 5, 10, 25]) {
+    const [a, b, me] = [await makePhone(), await makePhone(), email()];
+    await a.signUp(me);
+    await a.addWithPhoto('cup');
+    await a.synced();
+    await b.signIn(me);
+    await a.app.deleteAccount();
+    const c = await b.reopen({ keychainMs });
+    await c.until((x) => !x.user);
+    await sleep(100);
+    await c.signUp(email());
+    await c.synced();
+    assert.equal(c.words(), 'cup', `keychain ${keychainMs} ms`);
+  }
+});
+
+test('words saved while signed out join whoever signs in next', async () => {
+  const [p, anna, boris] = [await makePhone(), email(), email()];
+  await p.signUp(anna);
+  await p.addWithPhoto('cup');
+  await p.synced();
+  await p.app.leaveAccount();
+  await p.addWithPhoto('pen');
+  assert.equal(p.words(), 'cup+ pen+');
+  await p.signUp(boris);
+  await p.synced();
+  assert.equal(p.words(), 'pen+', 'the words of Anna are not his');
+  await p.app.leaveAccount();
+  await p.signIn(anna);
+  await p.synced();
+  assert.equal(p.words(), 'cup+');
+  await p.app.leaveAccount();
+  await p.add('box');
+  await p.signIn(anna);
+  await p.synced();
+  const other = await makePhone();
+  await other.signIn(anna);
+  await other.synced();
+  assert.equal(other.words(), 'box cup');
+});
+
+test('the account was deleted while this phone was signed out: its words join the new account', async () => {
+  const [a, b, me] = [await makePhone(), await makePhone(), email()];
+  await a.signUp(me);
+  await a.addWithPhoto('cup');
+  await a.synced();
+  await a.app.leaveAccount();
+  await b.signIn(me);
+  await b.app.deleteAccount();
+  await a.add('pen');
+  await a.signUp(me);
+  await a.synced();
+  assert.equal(a.words(), 'cup+ pen');
+});
+
+test('the owner of the words could not be checked at sign-in: nothing is mixed, it is repeated later', async () => {
+  const [p, anna] = [await makePhone(), email()];
+  await p.signUp(anna);
+  await p.add('cup');
+  await p.synced();
+  await p.app.leaveAccount();
+  p.loseAnswer = (url) => url.includes('/account-gone');
+  await p.signUp(email());
+  assert.deepEqual([p.words(), p.app.syncState], ['cup', 'failed']);
+  p.loseAnswer = null;
+  await p.add('pen');
+  await p.synced();
+  assert.equal(p.words(), 'pen');
+});
+
+// Every write to the disk may be the last one
+async function closedAtAnyMoment(prepare, act, check) {
+  const total = await (async () => {
+    const p = await prepare();
+    p.writes = 0;
+    await act(p);
+    await sleep(60);
+    return p.writes;
+  })();
+  assert.ok(total > 3);
+  await Promise.all(Array.from({ length: total }, async (_, i) => {
+    const p = await prepare();
+    p.writes = 0;
+    p.closeAfter = i + 1;
+    act(p).catch(() => {});
+    await p.until(() => p.closed, 5000);
+    const q = await p.reopen();
+    await sleep(60);
+    await check(q, p, `closed after write ${i + 1} of ${total}`);
+  }));
+}
+
+test('the app is closed while accounts are being switched: nobody loses or gains a word', async () => {
+  await closedAtAnyMoment(
+    async () => {
+      const p = await makePhone();
+      p.boris = email();
+      p.anna = email();
+      const other = await makePhone();
+      await other.signUp(p.boris);
+      await other.add('his');
+      await other.synced();
+      await p.signUp(p.anna);
+      await p.addWithPhoto('cup');
+      await p.synced();
+      p.offline = true;
+      await p.addWithPhoto('unsent');
+      await p.until((a) => a.syncState === 'failed');
+      p.offline = false;
+      await p.app.leaveAccount();
+      await sleep(30);
+      return p;
+    },
+    (p) => p.signIn(p.boris),
+    async (q, { anna, boris }, when) => {
+      if (!q.app.user) await q.signIn(boris);
+      await q.synced();
+      assert.equal(q.words(), 'his', when);
+      await q.app.leaveAccount();
+      await q.signIn(anna);
+      await q.synced();
+      assert.equal(q.words(), 'cup+ unsent+', when);
+    }
+  );
+});
+
+test('the app is closed while the first person comes back after a deleted account', async () => {
+  await closedAtAnyMoment(
+    async () => {
+      const p = await makePhone();
+      p.anna = email();
+      await p.signUp(p.anna);
+      await p.addWithPhoto('cup');
+      await p.synced();
+      await p.app.leaveAccount();
+      await p.signUp(email());
+      await p.add('left');
+      await p.app.deleteAccount();
+      await sleep(30);
+      return p;
+    },
+    (p) => p.signIn(p.anna),
+    async (q, { anna }, when) => {
+      if (!q.app.user) await q.signIn(anna);
+      await q.synced();
+      assert.equal(q.words(), 'cup+ left', when);
+      const other = await makePhone();
+      await other.signIn(anna);
+      await other.synced();
+      assert.equal(other.words(), 'cup left', when);
+    }
+  );
+});
+
+test('the app is closed while the account is being deleted: the words stay', async () => {
+  await closedAtAnyMoment(
+    async () => {
+      const p = await makePhone();
+      await p.signUp(email());
+      await p.addWithPhoto('cup');
+      await p.synced();
+      await sleep(30);
+      return p;
+    },
+    (p) => p.app.deleteAccount(),
+    async (q, _, when) => {
+      await q.until((a) => !a.user);
+      await q.signUp(email());
+      await q.synced();
+      assert.equal(q.words(), 'cup+', when);
+    }
+  );
+});
+
+test('the answer to an old sync comes after "sign out, erase, sign in": everything comes back', async () => {
+  const [p, me] = [await makePhone(), email()];
+  await p.signUp(me);
+  await p.add('a1');
+  await p.synced();
+  const now = Date.now;
+  Date.now = () => now() + 3600000; // the server repeats what is younger than a minute
+  try {
+    let release;
+    p.hold = (url) => url.endsWith('/sync') && new Promise((r) => { release = r; });
+    await p.add('a2');
+    await p.until(() => release);
+    p.hold = null;
+    await p.app.leaveAccount();
+    p.app.clearAll();
+    await p.signIn(me);
+    release();
+    await sleep(50);
+    await p.add('a3');
+    await p.synced();
+    assert.equal(p.words(), 'a1 a2 a3');
+  } finally {
+    Date.now = now;
+  }
 });
 
 test('the answer to a deletion was lost: the second try finishes it, the words stay', async () => {
@@ -221,6 +423,48 @@ test('paid while our server was down: never "not charged", and Pro turns on by i
   assert.equal(p.sent.flatMap((r) => r.body?.events || []).filter((e) => e.name === 'trial').length <= 1, true);
 });
 
+test('a parent approves the purchase while our server is down: Pro turns on a minute later', async () => {
+  const p = await makePhone();
+  p.app.openPaywall('info');
+  p.offline = true;
+  p.approve(plan());
+  await sleep(20);
+  assert.equal(p.app.pro, false);
+  p.offline = false;
+  p.minute();
+  await p.until((a) => a.pro && !a.paywall);
+});
+
+test('the paid period ends while the app is open: a renewal is noticed at once', async () => {
+  const p = await makePhone();
+  const first = plan({ until: Date.now() + 150, trial: false });
+  p.store.next = first;
+  await p.app.buy(first.productId);
+  await p.until((a) => a.pro);
+  const t = JSON.parse(first.purchaseToken);
+  p.store.owned = [plan({ id: t.id, trial: false })]; // renewed, but the phone has not been told
+  await sleep(200);
+  p.minute();
+  await p.until((a) => a.sub.until > Date.now());
+  assert.equal(p.app.pro, true);
+});
+
+test('scans made with Pro count on the day it ends: no free scan is promised in vain', async () => {
+  const p = await makePhone();
+  p.store.next = plan({ until: Date.now() + 700 });
+  await p.app.buy('com.marik.lingualens.pro.year');
+  await p.until((a) => a.pro);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(await p.app.recognize({ uri: 'file:///cache/a.jpg', width: 3, height: 4 }), true);
+  }
+  p.store.owned = [];
+  await sleep(700);
+  p.minute();
+  await p.until((a) => !a.pro);
+  assert.equal(p.app.scansLeft, 0);
+  assert.equal(p.app.guardScan(), false);
+});
+
 test('restoring works after the Apple ID window was closed', async () => {
   const p = await makePhone();
   p.store.syncFails = true;
@@ -230,6 +474,12 @@ test('restoring works after the Apple ID window was closed', async () => {
   await p.until((a) => a.pro);
   p.offline = true;
   assert.equal(await p.app.restore(), 'errOffline');
+  p.offline = false;
+  const { mutate } = store;
+  store.mutate = () => Promise.reject(new Error('firestore'));
+  const answer = await p.app.restore();
+  store.mutate = mutate;
+  assert.equal(answer, 'errGeneric', 'our failure is not blamed on the App Store');
 });
 
 test('the end of the trial is announced even if notifications were allowed after the purchase', async () => {

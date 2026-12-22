@@ -226,6 +226,13 @@ test('new word translations have a daily ceiling too', async () => {
   const calls = fake.aiCalls;
   assert.equal((await api('GET', '/word-of-day?days=2&lang=it&native=pl', { device: DEV(13) })).status, 503);
   assert.equal(fake.aiCalls, calls);
+  // an outage does not use the day up
+  await store.put('quota', 'wod_' + quota.utcDay(), { n: 0 });
+  env.MAX_WORDS_PER_DAY = 2;
+  fake.status = 503;
+  for (let i = 0; i < 3; i++) assert.equal((await api('GET', '/word-of-day?days=2&lang=it&native=pl', { device: DEV(13) })).status, 503);
+  fake.status = 200;
+  assert.equal((await api('GET', '/word-of-day?days=2&lang=it&native=pl', { device: DEV(13) })).data.words.length, 2);
   env.MAX_WORDS_PER_DAY = max;
 });
 

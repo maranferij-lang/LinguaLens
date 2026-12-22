@@ -12,6 +12,7 @@ export const KEYS = {
   user: 'll_user_v1',
   profilePatch: 'll_profile_patch_v1',
   sync: 'll_sync_v1', // { uid, since, deleted: { id: time } }
+  switching: 'll_switch_v1', // the next state while accounts are being switched, see switchOwner()
   usage: 'll_usage_v2',
   sub: 'll_sub_v2',
   subTracked: 'll_sub_tracked_v1',
@@ -66,5 +67,6 @@ const vaultKey = (uid) => 'll_vault_' + uid;
 
 // Unlike save(), a failure is an error: the caller is about to replace what is on the screen
 export const putAside = (uid, data) => AsyncStorage.setItem(vaultKey(uid), JSON.stringify(data));
+export const putSwitch = (data) => AsyncStorage.setItem(KEYS.switching, JSON.stringify(data));
 export const loadAside = (uid) => load(vaultKey(uid), null);
 export const dropAside = (uid) => save(vaultKey(uid), null);

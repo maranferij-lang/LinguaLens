@@ -233,7 +233,7 @@ export default function FlashcardsScreen({
         >
           <Press style={s.cardBack} onPress={() => doFlip(false)}>
             {/* With large system text a long example does not fit */}
-            <ScrollView contentContainerStyle={s.cardBackContent} showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
+            <ScrollView key={current.id} contentContainerStyle={s.cardBackContent} showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
               {current.photo ? (
                 <StickerLarge word={current} size={136} style={{ marginBottom: 16 }} />
               ) : null}

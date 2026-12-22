@@ -176,7 +176,11 @@ async function translateWord(enWord, lang, nativeLang) {
           `{"word":"<the word in ${L}, as a dictionary lists it>","ipa":"<IPA of that ${L} word>",` +
           `"translation":"<the word in ${N}>","example":"<one short natural ${L} sentence using it>",` +
           `"example_translation":"<that sentence in ${N}>"}`
-      )
+      ).catch(async (e) => {
+        // An outage must not use up the day. A timeout stays counted: it may be billed.
+        if (e.code !== 'AI_TIMEOUT') await quota.returnWord().catch(() => {});
+        throw e;
+      })
     );
     if (!card.word || !card.translation) throw new AiError('AI_BAD_ANSWER');
     const out = { ...card, source: enWord };

@@ -88,7 +88,7 @@ server/legal.js           /privacy /terms /support
 
 **Sync.** The phone sends only changed words and gets only what changed since the last time. The later edit wins. A deleted word leaves a mark, otherwise it would come back from another device.
 
-**Word of the day.** Everyone has their own order of 320 words without repeats. The app takes 7 days ahead and schedules local notifications, so they work offline.
+**Word of the day.** Everyone has their own order of 320 words without repeats. The app takes 14 days ahead and schedules local notifications, so they work offline.
 
 **Subscription.** Apple signs every purchase, the server checks the signature. The app itself never decides that Pro is paid.
 
@@ -98,4 +98,4 @@ server/legal.js           /privacy /terms /support
 
 Warm chalk `#FAF8F4` and one accent `#5B4FD6`, taken from the skin of Lingo. Turquoise means success, amber the streak, red an error. Animation curves and durations are in `src/motion.js`: leaving is always faster than appearing, only the flashcard overshoots, and the system "Reduce Motion" setting is respected. Letter spacing and line height depend on the size: `type(size, family)` in `src/theme.js`.
 
-`npm run icons` redraws the app icon and the splash screen from vectors.
+`npm run icons` redraws the app icon and the splash screen from vectors. It needs Playwright, which is not among the dependencies: `npm install --no-save playwright`, then `npx playwright install chromium`.

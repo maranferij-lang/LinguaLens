@@ -111,6 +111,14 @@ test('the grace period survives a visit of the app and ends with it', async () =
   assert.equal((await subs.status(['d_6'])).pro, true, 'the phone does not know about the grace period');
 });
 
+test('a shorter subscription of another Apple ID does not replace the longer one', async () => {
+  const until = Date.now() + 300 * 86400000;
+  await subs.submit('u_7', [jws(T({ originalTransactionId: '700', expiresDate: until }))], ROOT);
+  const r = await subs.submit('u_7', [jws(T({ originalTransactionId: '701' }))], ROOT);
+  assert.equal(r.until, until);
+  assert.equal((await subs.status(['u_7'])).until, until);
+});
+
 test('one purchase cannot be shared without end', async () => {
   const t = jws(T({ originalTransactionId: '400' }));
   for (let i = 0; i < 8; i++) await subs.submit('d_share' + i, [t], ROOT);

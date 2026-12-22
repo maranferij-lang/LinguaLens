@@ -75,7 +75,8 @@ export default {
   analytics: 'Ayudar a mejorar la app', analyticsHint: 'Contadores de uso e informes de fallos. Sin palabras, fotos ni email.',
   aiRevoke: 'Dejar de enviar fotos a la IA',
   clearDict: 'Borrar todas las palabras', clearTitle: '¿Borrar todas las palabras?', clearMsg: { one: '{n} palabra se eliminará para siempre.', many: 'Las {n} palabras se eliminarán para siempre.' },
-  clearEverywhere: 'También desaparecerán de tu cuenta y de tus otros dispositivos.', clear: 'Borrar',
+  clearEverywhere: 'También se borrará la copia de tu cuenta y de tus otros dispositivos.',
+  clearPhone: 'Las palabras se borrarán de este teléfono. Lo que ya está en tu cuenta se queda allí y vuelve cuando inicies sesión.', clear: 'Borrar',
   about: 'Acerca de', replayOnb: 'Ver la introducción otra vez', privacy: 'Privacidad', terms: 'Condiciones de uso', support: 'Soporte', checkConn: 'Comprobar conexión',
 
   // sign in

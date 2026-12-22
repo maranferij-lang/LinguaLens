@@ -45,6 +45,9 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
     });
   }
 
+  const clearText = app.copyInAccount
+    ? t('clearPhone')
+    : t('clearMsg', { n: words.length }) + (user ? ' ' + t('clearEverywhere') : '');
   const syncText = { off: 'notSynced', ok: 'synced', failed: 'syncFailed' }[app.syncState];
 
   return (
@@ -215,7 +218,7 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
                 C={C}
                 title={t('clearDict')}
                 color={C.red}
-                onPress={() => ask(t('clearTitle'), t('clearMsg', { n: words.length }) + (user ? ' ' + t('clearEverywhere') : ''), t('clear'), app.clearAll)}
+                onPress={() => ask(t('clearTitle'), clearText, t('clear'), app.clearAll)}
               />
             </>
           ) : null}

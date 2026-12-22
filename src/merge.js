@@ -4,8 +4,8 @@
 // A deleted word leaves its id and time in `deleted`, otherwise it would come back
 // from another device.
 
-// Fields that make sense only on this device
-const toServer = ({ dirty, photo, ratio, ...w }) => w;
+// Fields that make sense only on this device. `guest`: saved on a signed-out phone among somebody's words
+const toServer = ({ dirty, photo, ratio, guest, ...w }) => w;
 
 // Always later than the previous change, even if the clock of this phone is behind:
 // otherwise the server would take the new version for an old one
@@ -37,10 +37,18 @@ const spelling = (w) => (w.lang || 'en') + ':' + String(w.word || '').trim().toL
 export function dedupe(words, now = Date.now()) {
   const kept = new Map();
   const extra = [];
+  let same = false;
   for (const w of words) {
     const other = kept.get(spelling(w));
     if (!other) {
       kept.set(spelling(w), w);
+      continue;
+    }
+    // One card twice is not a duplicate: a tombstone would delete it everywhere
+    if (w.id === other.id) {
+      const [newer, older] = (w.updatedAt || 0) > (other.updatedAt || 0) ? [w, other] : [other, w];
+      kept.set(spelling(w), newer.photo ? newer : withPhoto(newer, older));
+      same = true;
       continue;
     }
     const first = (w.addedAt || 0) - (other.addedAt || 0) || (w.id < other.id ? -1 : 1);
@@ -49,7 +57,7 @@ export function dedupe(words, now = Date.now()) {
     kept.set(spelling(w), better.photo ? better : withPhoto(better, goes));
     extra.push(goes);
   }
-  return { words: extra.length ? [...kept.values()] : words, deleted: tombstones(extra, now) };
+  return { words: extra.length || same ? [...kept.values()] : words, deleted: tombstones(extra, now) };
 }
 
 // The state may have changed while the request was in flight: `words` and `sync` are current,

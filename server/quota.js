@@ -52,4 +52,6 @@ async function takeWord() {
   return n <= env.MAX_WORDS_PER_DAY;
 }
 
-module.exports = { take, takeWord, localDay, utcDay };
+const returnWord = () => store.incr('quota', 'wod_' + utcDay(), { n: -1 });
+
+module.exports = { take, takeWord, returnWord, localDay, utcDay };
