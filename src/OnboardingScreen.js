@@ -8,6 +8,7 @@ import { MascotBob } from './Mascot';
 import { makeT } from './i18n';
 import { changeLangs } from './langs.js';
 import { F, useTheme } from './theme';
+import { track } from './track';
 import { FadeIn, GradBtn } from './ui';
 
 const SLIDES = [
@@ -62,7 +63,7 @@ export default function OnboardingScreen({ langs: initial, replay, onDone }) {
           />
         </ScrollView>
         <View style={s.bottom}>
-          <GradBtn title={t('next')} onPress={() => setStep('slides')} />
+          <GradBtn title={t('next')} onPress={() => { track('langs_ok'); setStep('slides'); }} />
         </View>
       </View>
     );

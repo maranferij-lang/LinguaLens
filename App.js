@@ -26,6 +26,7 @@ import { AI_PROVIDER } from './src/config';
 import { IcBook, IcCards, IcScan, IcSliders, IcUser } from './src/icons';
 import { SPRING } from './src/motion';
 import { F, THEMES, ThemeProvider, resolveThemeKey } from './src/theme';
+import { track } from './src/track';
 import { FadeIn } from './src/ui';
 import { useLingua } from './src/useLingua';
 
@@ -213,7 +214,10 @@ export default function App() {
           app.saveSettings({ aiConsent: AI_PROVIDER });
           setAskConsent(false);
         }}
-        onClose={() => setAskConsent(false)}
+        onClose={() => {
+          track('ai_no');
+          setAskConsent(false);
+        }}
         t={t}
       />
       <ResultSheet

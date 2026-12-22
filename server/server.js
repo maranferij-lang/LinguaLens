@@ -272,11 +272,11 @@ const routes = {
     await store.del('devices', device);
     return [200, { ok: true }];
   },
-  // curl -H "authorization: Bearer $ADMIN_TOKEN" https://.../admin/kpi?from=2027-01-01
+  // curl -H "authorization: Bearer $ADMIN_TOKEN" "https://.../admin/kpi?from=2027-01-01&to=2027-01-31"
   'GET /admin/kpi': async (req, q) => {
     limit('admin:' + clientIp(req), 10);
     if (!env.ADMIN_TOKEN || !sameSecret(req.headers.authorization || '', 'Bearer ' + env.ADMIN_TOKEN)) throw new HttpError(401, 'NO_ACCESS');
-    return [200, await kpi.report(q.get('from') || '')];
+    return [200, await kpi.report(q.get('from') || '', q.get('to') || '')];
   },
 };
 

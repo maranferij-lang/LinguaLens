@@ -70,6 +70,12 @@ The same command deploys every update. `env.yaml` replaces all variables at once
 
 ## 5. Tell the app where the server is
 
+These commands run in the root of the project, not in `server`. Otherwise they create a second EAS project, and the build of the app does not find the address.
+
+```powershell
+cd "$HOME\Documents\LinguaLens"
+```
+
 ```powershell
 npm install -g eas-cli
 ```
@@ -81,6 +87,8 @@ eas login
 ```powershell
 eas init
 ```
+
+It must offer to create a project named `lingualens`. If it says `lingualens-server`, answer no: you are in the wrong folder.
 
 Then, for `production` and again for `preview`:
 

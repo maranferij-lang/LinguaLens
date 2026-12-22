@@ -15,7 +15,7 @@ An iPhone app: point the camera at an object and get its name in the language yo
 
 ## Run it locally
 
-The server (Node 20 or newer, no dependencies to install):
+The server (Node 22 or newer, no dependencies to install):
 
 ```powershell
 cd server

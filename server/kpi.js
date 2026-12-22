@@ -4,7 +4,7 @@
 const store = require('./store');
 
 const EVENTS = new Set([
-  'open', 'onboarded', 'scan_ok', 'scan_empty', 'scan_fail', 'save', 'review', 'quiz', 'wod_save',
+  'open', 'langs_ok', 'onboarded', 'camera_no', 'ai_no', 'scan_ok', 'scan_empty', 'scan_fail', 'save', 'review', 'quiz', 'wod_save',
   'push_on', 'push_open', 'signup', 'limit_hit', 'paywall', 'buy_tap', 'buy_fail', 'trial', 'purchase',
   'restore', 'crash',
 ]);
@@ -22,6 +22,7 @@ async function track(device, body) {
       if (!doc.days.includes(e.day)) doc.days.push(e.day);
       doc.n[e.name] = (doc.n[e.name] || 0) + 1;
       doc.on[e.name] = doc.on[e.name] || e.day; // the first time
+      if (e.name === 'save' && e.day === doc.first) doc.s1 = (doc.s1 || 0) + 1; // words on the first day
       if (e.name === 'scan_ok' && Number.isFinite(e.ms)) {
         doc.ms = [...(doc.ms || []), Math.round(Math.min(e.ms, 60000))].slice(-20);
       }
@@ -40,9 +41,9 @@ const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 const quantile = (arr, q) => (arr.length ? [...arr].sort((a, b) => a - b)[Math.min(arr.length - 1, Math.floor(arr.length * q))] : null);
 const addDays = (day, k) => new Date(Date.parse(day) + k * DAY).toISOString().slice(0, 10);
 
-// devices: [{ first, days, n, on, ms }], today: 'YYYY-MM-DD', from: only installs since that day
-function compute(devices, today, from = '') {
-  const c = devices.filter((d) => d.first >= from);
+// devices: [{ first, days, n, on, ms, s1 }], today: 'YYYY-MM-DD', from and to: only installs of these days
+function compute(devices, today, from = '', to = '') {
+  const c = devices.filter((d) => d.first >= from && (!to || d.first <= to));
   const did = (name) => c.filter((d) => d.n[name]).length;
   // Retention "on day k": only installs that are already older than k days count
   const retention = (k) => {
@@ -58,15 +59,21 @@ function compute(devices, today, from = '') {
   return {
     today,
     from: from || null,
+    to: to || null,
     installs: c.length,
     dau: activeIn(1),
     wau: activeIn(7),
     mau: activeIn(30),
     onboarding: pct(did('onboarded'), c.length),
+    langs_chosen: pct(did('langs_ok'), c.length),
     // activation = saved the first word on the day of the install
     activation: pct(c.filter((d) => d.on.save === d.first).length, c.length),
+    saved_3_words: pct(c.filter((d) => d.s1 >= 3).length, c.length), // on the first day
+    camera_refused: pct(did('camera_no'), c.length),
+    ai_refused: pct(did('ai_no'), c.length),
     retention: { d1: retention(1), d7: retention(7), d30: retention(30) },
     push_opt_in: pct(did('push_on'), c.length),
+    push_open: pct(did('push_open'), did('push_on')), // of those who allowed notifications
     signup: pct(did('signup'), c.length),
     scan_success: pct(sum('scan_ok'), scans),
     scan_ms: { p50: quantile(ms, 0.5), p95: quantile(ms, 0.95) },
@@ -78,10 +85,10 @@ function compute(devices, today, from = '') {
   };
 }
 
-async function report(from) {
+async function report(from, to) {
   const devices = [];
   for await (const { data } of store.list('devices')) devices.push(data);
-  return compute(devices, new Date().toISOString().slice(0, 10), from);
+  return compute(devices, new Date().toISOString().slice(0, 10), from, to);
 }
 
-module.exports = { track, report, compute };
+module.exports = { track, report, compute, EVENTS };

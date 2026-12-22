@@ -7,8 +7,9 @@ No Mac is needed: EAS builds in the cloud. First finish [DEPLOY.md](DEPLOY.md): 
 1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), $99 a year. Verification takes from hours to a couple of days. Your **Team ID** is on the [membership page](https://developer.apple.com/account).
 2. App Store Connect → **Business**: sign the **Paid Apps Agreement**, add a bank account and tax forms. Until its status is Active, the App Store returns no subscriptions and the paywall says that the store is unavailable.
 3. If you sell in the European Union, fill in the trader status (Digital Services Act). Apple shows a trader's contacts on the app page.
-4. Create the app: **My Apps → +**. Name `LinguaLens`, bundle id `com.marik.lingualens`, primary language English (U.S.), then add Ukrainian, German and Spanish. If the name is taken, use for example `LinguaLens: Scan & Learn`.
-5. Put the numeric Apple ID of the app and the Team ID into `eas.json` instead of the two `FILL_IN_…`.
+4. Register the bundle id, otherwise it is missing from the list in the next step: [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list) → Identifiers → **+** → App IDs → App, explicit bundle id `com.marik.lingualens`, tick **Push Notifications**.
+5. Create the app: **My Apps → +**. Name `LinguaLens`, bundle id `com.marik.lingualens`, primary language English (U.S.), then add Ukrainian, German and Spanish. If the name is taken, use for example `LinguaLens: Scan & Learn`.
+6. Put the numeric Apple ID of the app and the Team ID into `eas.json` instead of the two `FILL_IN_…`.
 
 ## 2. Subscriptions
 
@@ -24,6 +25,7 @@ App → **Subscriptions** → one group `LinguaLens Pro`. In it four subscriptio
 - The ids must match letter by letter. An id cannot be reused after deletion.
 - For the year add an **introductory offer**: free, 1 week, new subscribers, all countries.
 - For each one: name and description in all four languages, a screenshot of the paywall for the reviewer.
+- The group itself needs a name too: `LinguaLens Pro` → Localization, display name `LinguaLens Pro` in all four languages. Every subscription must say **Ready to Submit**, not Missing Metadata.
 - Turn on **Billing Grace Period** (16 days) in the group. The server already understands it.
 - **The first subscriptions are reviewed only together with a version of the app.** On the version page add all four in "In-App Purchases and Subscriptions" before sending it. Forgetting this is the most common reason for a rejection.
 - Set the address for App Store Server Notifications: [DEPLOY.md](DEPLOY.md), step 6.
@@ -43,6 +45,8 @@ npm run submit:ios
 ```
 
 EAS offers to create certificates, answer Yes. Then the build appears in TestFlight. Go through the checklist in [TESTING.md](TESTING.md) on a real iPhone. In TestFlight purchases are free, and a subscription renews about once a day whatever its length. With a sandbox account a year lasts about an hour.
+
+**For every update after the first release** raise `version` in `app.json` (`1.0.0` → `1.0.1`) and create the same version in App Store Connect. EAS raises only the build number, and Apple does not accept new builds of a version that is already on sale.
 
 ## 4. App page
 

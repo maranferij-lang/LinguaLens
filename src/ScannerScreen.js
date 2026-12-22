@@ -11,6 +11,7 @@ import { MascotBob } from './Mascot';
 import { IcClose } from './icons';
 import { EASE } from './motion';
 import { F, R, useTheme } from './theme';
+import { track } from './track';
 import { FadeIn, GradBtn, Press } from './ui';
 
 const ZOOM_PRESETS = [
@@ -106,6 +107,9 @@ export default function ScannerScreen({ busy, error, onError, onGuard, onShot, s
 
   if (!permission.granted) {
     const denied = !permission.canAskAgain;
+    const ask = async () => {
+      if (!(await requestPermission()).granted) track('camera_no');
+    };
     return (
       <View style={[s.center, { paddingTop: insets.top, paddingBottom: tab }]}>
         <FadeIn style={{ alignSelf: 'stretch' }}>
@@ -115,7 +119,7 @@ export default function ScannerScreen({ busy, error, onError, onGuard, onShot, s
           <Text style={s.permTitle}>{t('permTitle')}</Text>
           <Text style={s.permText}>{t(denied ? 'permDenied' : 'permText')}</Text>
           {/* iOS shows the system question only once, after a refusal the only way is Settings */}
-          <GradBtn title={t(denied ? 'openSettings' : 'next')} onPress={denied ? () => Linking.openSettings() : requestPermission} />
+          <GradBtn title={t(denied ? 'openSettings' : 'next')} onPress={denied ? () => Linking.openSettings() : ask} />
         </FadeIn>
       </View>
     );

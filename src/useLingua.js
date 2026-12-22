@@ -284,7 +284,12 @@ export function useLingua({ openTab }) {
     return true;
   }
 
-  function removeWords(which) {
+  function removeWords(wanted) {
+    // Signed in, but the words of the previous person are still here (the disk is full, see adoptData):
+    // a deletion would reach that person's account
+    const { uid } = syncRef.current;
+    const foreign = userRef.current && uid && uid !== userRef.current.id;
+    const which = foreign ? (w) => w.guest && wanted(w) : wanted;
     const gone = wordsRef.current.filter(which);
     if (!gone.length) return;
     setWords((list) => list.filter((w) => !which(w)));
@@ -409,7 +414,8 @@ export function useLingua({ openTab }) {
       before.filter((w) => !left.has(w.photo)).forEach((w) => dropPhoto(w.photo));
       lastSync.current = Date.now();
       setSyncFailed(false);
-      if (next.words.some((w) => w.dirty) || Object.keys(next.sync.deleted).length) syncSoon();
+      if (next.sync.former?.length) await inherit(uid).catch(() => {}); // asked again with the next sync
+      if (wordsRef.current.some((w) => w.dirty) || Object.keys(syncRef.current.deleted).length) syncSoon();
     } catch (_) {
       setSyncFailed(true); // stays marked, goes with the next change or return to the app
     } finally {
@@ -433,16 +439,12 @@ export function useLingua({ openTab }) {
 
   async function switchOwner(uid) {
     if (userRef.current?.id !== uid) return;
-    let owner = syncRef.current.uid;
+    const owner = syncRef.current.uid;
     if (owner === uid) return setWords((list) => (list.some((w) => w.guest) ? list.map(({ guest, ...w }) => w) : list));
-    // Deleted from another phone while this one was signed out: nobody would come back for these words
-    if (owner && (await apiAccountGone(owner)).gone) {
-      setSync(NO_SYNC);
-      owner = null;
-    }
     const saved = await loadAside(uid);
     const nothing = { words: [], activity: {}, stats: {}, seen: [] };
     const mine = saved || nothing;
+    const former = [...new Set([...(saved?.sync?.former || []), ...(owner ? [owner] : [])])];
     let here, guest, next;
     do {
       here = { words: wordsRef.current, activity: activityRef.current, stats: statsRef.current, seen: seenRef.current };
@@ -457,7 +459,7 @@ export function useLingua({ openTab }) {
         activity: mergeMax(mine.activity, guest.activity),
         stats: mergeMax(mine.stats, guest.stats),
         seen: [...new Set([...mine.seen, ...guest.seen])],
-        sync: { uid, since: saved?.sync?.since || 0, deleted: { ...saved?.sync?.deleted, ...deleted } },
+        sync: { uid, since: saved?.sync?.since || 0, deleted: { ...saved?.sync?.deleted, ...deleted }, former },
       };
       // The five keys below are not written at once. If the app is closed in between, the next launch finishes it.
       await putSwitch(next);
@@ -474,6 +476,31 @@ export function useLingua({ openTab }) {
     guest.words.filter((w) => !left.has(w.photo)).forEach((w) => dropPhoto(w.photo));
     await save(KEYS.switching, null);
     if (saved) await dropAside(uid);
+  }
+
+  // The previous owner of the words on this phone may have deleted the account from another phone.
+  // Then nobody will come back for them, and they join the account that signed in after that,
+  // usually of the same person. sync.former: previous owners not asked about yet.
+  async function inherit(uid) {
+    for (const from of syncRef.current.former) {
+      const { gone } = await apiAccountGone(from);
+      const left = gone && (await loadAside(from));
+      if (userRef.current?.id !== uid || syncRef.current.uid !== uid) return;
+      let deleted = {};
+      if (left) {
+        const before = wordsRef.current;
+        const merged = dedupe([...before, ...left.words.map((w) => touch(w, w.updatedAt || w.addedAt))]);
+        deleted = merged.deleted;
+        setWords(merged.words);
+        setActivity((a) => mergeMax(a, left.activity));
+        setStats((x) => mergeMax(x, left.stats));
+        setSeen((x) => [...new Set([...x, ...left.seen])]);
+        const photos = new Set(merged.words.map((w) => w.photo));
+        [...before, ...left.words].filter((w) => !photos.has(w.photo)).forEach((w) => dropPhoto(w.photo));
+      }
+      setSync((x) => ({ ...x, former: x.former.filter((id) => id !== from), deleted: { ...x.deleted, ...deleted } }));
+      if (left) await dropAside(from);
+    }
   }
 
   // ---------- ACCOUNT ----------

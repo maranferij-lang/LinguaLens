@@ -119,19 +119,75 @@ test('the account was deleted while this phone was signed out: its words join th
   assert.equal(a.words(), 'cup+ pen');
 });
 
-test('the owner of the words could not be checked at sign-in: nothing is mixed, it is repeated later', async () => {
+test('signing in does not wait for the question about the previous person', async () => {
+  for (const answer of ['lost', 'slow']) {
+    const [p, anna, boris] = [await makePhone(), email(), email()];
+    await p.signUp(anna);
+    await p.addWithPhoto('cup');
+    await p.synced();
+    await p.app.leaveAccount();
+    const asks = (url) => url.includes('/account-gone');
+    let release;
+    if (answer === 'lost') p.loseAnswer = asks;
+    else p.hold = (url) => asks(url) && new Promise((r) => { release = r; });
+    p.signUp(boris);
+    await p.until((a) => a.user && p.words() === ''); // the words of Anna are not shown to him
+    await p.add('cup');
+    await p.add('boat');
+    p.app.clearAll();
+    await p.add('pen');
+    if (answer === 'slow') await p.until(() => release);
+    p.loseAnswer = p.hold = null;
+    release?.();
+    await p.synced();
+    assert.equal(p.words(), 'pen');
+    await p.app.leaveAccount();
+    await p.signIn(anna);
+    await p.synced();
+    assert.equal(p.words(), 'cup+', `the answer is ${answer}`);
+  }
+});
+
+test('the answer about the deleted account comes later: the words still join the new one', async () => {
+  const [a, b, me] = [await makePhone(), await makePhone(), email()];
+  await a.signUp(me);
+  await a.addWithPhoto('cup');
+  await a.add('box');
+  await a.synced();
+  await a.app.leaveAccount();
+  await b.signIn(me);
+  await b.app.deleteAccount();
+  a.loseAnswer = (url) => url.includes('/account-gone');
+  await a.signUp(me);
+  await a.until((x) => x.syncState === 'ok');
+  await a.add('box'); // the person gives up and starts again
+  const c = await a.reopen();
+  await c.synced();
+  assert.equal(c.words(), 'box cup+');
+  const other = await makePhone();
+  await other.signIn(me);
+  await other.synced();
+  assert.equal(other.words(), 'box cup');
+});
+
+test('no room on the disk at sign-in: the words of the previous person cannot be erased by mistake', async () => {
   const [p, anna] = [await makePhone(), email()];
   await p.signUp(anna);
   await p.add('cup');
   await p.synced();
   await p.app.leaveAccount();
-  p.loseAnswer = (url) => url.includes('/account-gone');
+  p.diskFull = true;
   await p.signUp(email());
-  assert.deepEqual([p.words(), p.app.syncState], ['cup', 'failed']);
-  p.loseAnswer = null;
+  assert.equal(p.app.syncState, 'failed');
+  p.app.clearAll();
+  p.diskFull = false;
   await p.add('pen');
   await p.synced();
   assert.equal(p.words(), 'pen');
+  await p.app.leaveAccount();
+  await p.signIn(anna);
+  await p.synced();
+  assert.equal(p.words(), 'cup');
 });
 
 // Every write to the disk may be the last one
@@ -148,8 +204,8 @@ async function closedAtAnyMoment(prepare, act, check) {
     const p = await prepare();
     p.writes = 0;
     p.closeAfter = i + 1;
-    act(p).catch(() => {});
-    await p.until(() => p.closed, 5000);
+    const done = act(p).catch(() => {});
+    await Promise.race([p.until(() => p.closed), done.then(() => sleep(60))]); // the number of writes varies a little
     const q = await p.reopen();
     await sleep(60);
     await check(q, p, `closed after write ${i + 1} of ${total}`);
@@ -214,6 +270,40 @@ test('the app is closed while the first person comes back after a deleted accoun
       await other.signIn(anna);
       await other.synced();
       assert.equal(other.words(), 'cup left', when);
+    }
+  );
+});
+
+test('the app is closed while the words of a deleted account join another one', async () => {
+  await closedAtAnyMoment(
+    async () => {
+      const [p, other] = [await makePhone(), await makePhone()];
+      p.anna = email();
+      p.boris = email();
+      await other.signUp(p.boris);
+      await other.add('his');
+      await other.add('cup');
+      await other.synced();
+      await p.signUp(p.anna);
+      await p.addWithPhoto('cup');
+      await p.addWithPhoto('pen');
+      await p.synced();
+      await p.app.leaveAccount();
+      await other.app.leaveAccount();
+      await other.signIn(p.anna);
+      await other.app.deleteAccount();
+      await sleep(30);
+      return p;
+    },
+    (p) => p.signIn(p.boris),
+    async (q, { boris }, when) => {
+      if (!q.app.user) await q.signIn(boris);
+      await q.synced();
+      assert.equal(q.words(), 'cup+ his pen+', when);
+      const other = await makePhone();
+      await other.signIn(boris);
+      await other.synced();
+      assert.equal(other.words(), 'cup his pen', when);
     }
   );
 });

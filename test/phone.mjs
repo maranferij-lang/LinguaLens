@@ -19,11 +19,15 @@ export async function makePhone({ disk = {}, keychain = {}, files = new Set(), l
   const wrote = () => { if (++p.writes === p.closeAfter) p.closed = true; };
   // Storage calls take time and are executed one after another
   let queue = Promise.resolve();
-  const storage = (f, write) => (...a) => (queue = queue.then(() => sleep(1)).then(alive).then(() => {
-    const r = f(...a);
-    if (write) wrote();
-    return r;
-  }));
+  const storage = (f, write) => (...a) => {
+    const run = queue.then(() => sleep(1)).then(alive).then(() => {
+      const r = f(...a);
+      if (write) wrote();
+      return r;
+    });
+    queue = run.catch(() => {});
+    return run;
+  };
   const secure = (f, write) => async (...a) => {
     await alive(sleep(keychainMs));
     const r = await alive(f(...a));
@@ -36,6 +40,7 @@ export async function makePhone({ disk = {}, keychain = {}, files = new Set(), l
     writes: 0, closeAfter: 0, closed: false, // the app is closed right after this write to the disk or the keychain
     alerts: [], notifications: new Map(), sent: [],
     offline: false, // true: no connection
+    diskFull: false, // no room for a second copy of the dictionary
     hold: null, // (url) => a promise: the request waits for it
     loseAnswer: null, // (url, options) => true: the request arrives, the answer does not
     allowed: 'granted', // notifications: granted | ask
@@ -97,7 +102,10 @@ export async function makePhone({ disk = {}, keychain = {}, files = new Set(), l
       },
       '@react-native-async-storage/async-storage': {
         getItem: storage((k) => disk[k] ?? null),
-        setItem: storage((k, v) => { disk[k] = v; }, true),
+        setItem: storage((k, v) => {
+          if (p.diskFull && /vault|switch/.test(k)) throw new Error('no space left');
+          disk[k] = v;
+        }, true),
         removeItem: storage((k) => { delete disk[k]; }, true),
       },
       'expo-file-system/legacy': {
@@ -149,7 +157,7 @@ export async function makePhone({ disk = {}, keychain = {}, files = new Set(), l
     await sleep(10);
     await p.until((a) => {
       const sync = JSON.parse(disk.ll_sync_v1 || '{}');
-      return a.user && sync.uid === a.user.id && sync.since && !Object.keys(sync.deleted).length &&
+      return a.user && sync.uid === a.user.id && sync.since && !sync.former?.length && !Object.keys(sync.deleted).length &&
         a.syncState === 'ok' && !a.words.some((w) => w.dirty) && JSON.stringify(a.words) === disk.ll_words_v1;
     });
   };
