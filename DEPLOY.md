@@ -1,103 +1,121 @@
-# Deploying the server to Google Cloud Run
+# The server on Google Cloud Run
 
-After this the app will work anywhere (not only on your Wi-Fi), and you can give it to friends and put it in the App Store. Everything is done from Windows.
+After this the app works anywhere, not only on your Wi-Fi. All commands are for PowerShell on Windows.
 
-## 1. One-time setup
+## 1. Google Cloud, once
 
-1. Install the **Google Cloud CLI**: https://cloud.google.com/sdk/docs/install (the Windows installer).
-2. In a new PowerShell:
+1. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and sign in:
+
    ```powershell
    gcloud init
    ```
-   Sign in with a Google account and create/choose a project (e.g. `lingualens`).
-3. Enable billing (a card is required, but Cloud Run has a large free limit of ~2 million requests/month): https://console.cloud.google.com/billing
 
-## 2. Generate two secrets
+2. Turn on [billing](https://console.cloud.google.com/billing) for the project and create a [budget with an alert](https://console.cloud.google.com/billing/budgets). An alert does not stop spending. `MAX_SCANS_PER_DAY` does.
+3. Create the database: [Firestore](https://console.cloud.google.com/firestore) → **Create database** → **Native** mode, id `(default)`, region `eur3`. Security rules: locked (`allow read, write: if false`). Only the server uses it.
+4. Let the server into the database. Put your project id and [project number](https://console.cloud.google.com/home/dashboard) instead of the capital letters:
 
-In PowerShell:
+   ```powershell
+   gcloud projects add-iam-policy-binding PROJECT_ID --member "serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com" --role roles/datastore.user
+   ```
+
+## 2. Gemini with billing
+
+Turn on billing for the project of your key in [Google AI Studio](https://aistudio.google.com/apikey). This is required before the first real user: on the free tier Google may use the photos to improve its products, and its terms allow serving users in the EEA, the UK and Switzerland only on the paid tier. The privacy policy relies on this too. The same terms require API users to be 18 or older and forbid services aimed at minors, so the app must not be marketed to children.
+
+## 3. Settings of the server
+
+Create `server/env.yaml`. It is ignored by git. Generate each random string separately:
 
 ```powershell
-# APP_TOKEN: the app token
-node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
-
-# AUTH_SECRET: signs the users' login tokens
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-`APP_TOKEN` is needed twice (on the server and in the app), `AUTH_SECRET` only on the server.
+```yaml
+PROVIDER: gemini
+GEMINI_API_KEY: "..."
+FIRESTORE_PROJECT: "PROJECT_ID"
+AUTH_SECRET: "random string 1"
+APP_TOKEN: "random string 2"
+ADMIN_TOKEN: "random string 3"
+SUPPORT_EMAIL: "an address you read; it is public"
+LEGAL_NAME: "your name or company"
+RESEND_API_KEY: "..."
+MAIL_FROM: "LinguaLens <no-reply@your-domain>"
+MAX_SCANS_PER_DAY: "5000"
+```
 
-> ⚠️ If you change `AUTH_SECRET` later, all users will be logged out of their accounts and will have to sign in again.
+All variables are explained in `server/.env.example`. In the cloud the server refuses to start without `GEMINI_API_KEY`, `FIRESTORE_PROJECT`, `AUTH_SECRET`, `APP_TOKEN` or `SUPPORT_EMAIL`, and the log says which one is missing.
 
-## 3. Enable Firestore (user storage)
+- `AUTH_SECRET` must never change: everybody would be signed out.
+- [Resend](https://resend.com) sends password reset codes. It needs a domain of yours. Without it the app honestly says that recovery is unavailable.
 
-Once, in the browser: https://console.cloud.google.com/firestore → **Create database** → **Native** mode, region `eur3` (or `europe-central2`).
-
-Without this the server will store users in a `data.json` file inside the container, and Cloud Run containers restart, so the data will disappear.
-
-## 4. Deploy the server (one command)
+## 4. Deploy
 
 ```powershell
 cd "$HOME\Documents\LinguaLens\server"
-
-gcloud run deploy lingualens-server `
-  --source . `
-  --region europe-central2 `
-  --allow-unauthenticated `
-  --set-env-vars "PROVIDER=gemini,GEMINI_API_KEY=ТВІЙ_GEMINI_КЛЮЧ,GEMINI_MODEL=gemini-3.1-flash-lite,APP_TOKEN=ТВІЙ_ТОКЕН,AUTH_SECRET=ТВІЙ_AUTH_SECRET,RATE_PER_MIN=20,FIRESTORE_PROJECT=ID_ТВОГО_ПРОЄКТУ"
 ```
-
-The Ukrainian placeholders mean: `ТВІЙ_GEMINI_КЛЮЧ` is your Gemini key, `ТВІЙ_ТОКЕН` is your token, `ТВІЙ_AUTH_SECRET` is your AUTH_SECRET, `ID_ТВОГО_ПРОЄКТУ` is your project ID.
-
-- `europe-central2` is Warsaw, the nearest region.
-- `FIRESTORE_PROJECT` is the project ID from `gcloud config get-value project`. Empty = file storage (for local tests only).
-- Keys and tokens live in Cloud Run environment variables; the `.env` file does not go to the cloud (`.gcloudignore`).
-- On the first run gcloud will ask for permission to enable services: answer `y`.
-- The Cloud Run service account needs the **Cloud Datastore User** role, which the default Compute service account usually already has.
-
-At the end you will get a URL like:
-
-```
-https://lingualens-server-xxxxx-lm.a.run.app
-```
-
-Check it in the browser: `https://...run.app/health` → `{"ok":true,...}`.
-
-## 5. Connect the app to the cloud
-
-In `src/api.js` replace two lines:
-
-```js
-export const SERVER_URL = 'https://lingualens-server-xxxxx-lm.a.run.app';
-export const APP_TOKEN = 'ТВІЙ_ТОКЕН'; // the same one as the server's APP_TOKEN
-```
-
-Restart expo (`r`). Now the app works through the cloud from anywhere, and the server accepts requests only with the correct token.
-
-## 6. Updating the server after changes
-
-Run the same `gcloud run deploy ...` command again.
-
-## Check that accounts work
 
 ```powershell
-$u = "https://lingualens-server-xxxxx-lm.a.run.app"
-curl.exe -s -X POST "$u/auth/register" -H "content-type: application/json" -H "x-app-token: ТВІЙ_ТОКЕН" -d '{\"email\":\"test@test.com\",\"password\":\"123456\",\"name\":\"Test\"}'
+gcloud run deploy lingualens-server --source . --region europe-central2 --allow-unauthenticated --max-instances 3 --memory 512Mi --timeout 60 --env-vars-file env.yaml
 ```
 
-It should return `{"token":"...","user":{...}}`. A second identical request → `email_taken`.
+Answer `y` when asked to enable services. If the build stops with a permission error, give the same service account the role `roles/run.builder` with the command from step 1.4.
 
-## Switch the provider to Claude (better quality)
+The command prints an address like `https://lingualens-server-xxxxx-lm.a.run.app`. Open in a browser:
+
+- `/health` → `{"ok":true,"provider":"gemini","store":"firestore"}`. If it says `file`, `FIRESTORE_PROJECT` is missing.
+- `/privacy`, `/terms`, `/support` → your name and email are there.
+
+The same command deploys every update. `env.yaml` replaces all variables at once, so keep it complete.
+
+## 5. Tell the app where the server is
 
 ```powershell
-gcloud run services update lingualens-server --region europe-central2 `
-  --set-env-vars "PROVIDER=anthropic,ANTHROPIC_API_KEY=sk-ant-...,APP_TOKEN=ТВІЙ_ТОКЕН"
+npm install -g eas-cli
 ```
 
-## Protection that is already built in
+```powershell
+eas login
+```
 
-- **User accounts**: the password is never stored, only a `scrypt` hash with its own salt. The session token is signed with HMAC-SHA256 (`AUTH_SECRET`), lives for 180 days, and is kept on the phone in `expo-secure-store` (Keychain).
-- **App token** (`APP_TOKEN`): without the correct `x-app-token` header the server answers guests with 401. It stops casual abuse of your URL.
-- **Per-IP limit** (`RATE_PER_MIN`, default 20/min): protection against flooding.
-- For full control of spending, also set a **budget limit** in Google Cloud Billing and a quota in Gemini.
+```powershell
+eas init
+```
 
-> A token in the app binary is protection "from the accidental", not "from hackers". The main protection now is accounts: a logged-in user makes requests with their own Bearer token.
+Then, for `production` and again for `preview`:
+
+```powershell
+eas env:create --environment production --name EXPO_PUBLIC_API_URL --value https://YOUR-ADDRESS.run.app --visibility plaintext
+```
+
+```powershell
+eas env:create --environment production --name EXPO_PUBLIC_APP_TOKEN --value YOUR_APP_TOKEN --visibility sensitive
+```
+
+No slash at the end of the address. A build without these two stops with a clear message (`app.config.js`).
+
+## 6. App Store notifications
+
+App Store Connect → your app → App Information → **App Store Server Notifications**, version 2, the same address for Production and Sandbox:
+
+```
+https://YOUR-ADDRESS.run.app/appstore/notifications
+```
+
+Through it the server learns about renewals, refunds and payment problems.
+
+## 7. Watch it
+
+Metrics, described in [KPI.md](KPI.md):
+
+```powershell
+curl.exe -H "authorization: Bearer YOUR_ADMIN_TOKEN" https://YOUR-ADDRESS.run.app/admin/kpi
+```
+
+Errors: Cloud Run → Logs. Create log-based alerts for `APP CRASH` and for `severity>=ERROR`.
+
+Changing `APP_TOKEN` cuts off every installed version of the app, so do it only together with an update.
+
+## Another AI provider
+
+`PROVIDER: anthropic` and `ANTHROPIC_API_KEY` in `env.yaml`, `AI_PROVIDER` in `src/config.js`, then a new build of the app: the consent screen must name the company that receives the photo. The privacy policy changes by itself.

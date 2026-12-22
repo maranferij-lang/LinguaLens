@@ -49,3 +49,6 @@ credentials.json
 
 # EAS
 .easignore
+
+# Cloud Run settings with real keys (DEPLOY.md)
+server/env.yaml

@@ -60,7 +60,7 @@ export default function PaywallScreen({ reason, onClose, onBuy, onRestore, t }) 
   const plan = plans?.find((p) => p.id === picked);
   const terms = plan && {
     p: plan.price,
-    period: t(plan.labelKey).toLowerCase(),
+    period: t.lang === 'de' ? t(plan.labelKey) : t(plan.labelKey).toLowerCase(), // German nouns are capitalized
     d: new Date(Date.now() + plan.trialDays * DAY).toLocaleDateString(t.lang, { day: 'numeric', month: 'long' }),
   };
 
