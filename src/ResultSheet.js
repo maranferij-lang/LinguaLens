@@ -8,7 +8,7 @@ import { speak } from './speech';
 import { F, R, useTheme } from './theme';
 import { FadeIn, GradBtn, Press, SecBtn, Sheet } from './ui';
 
-export default function ResultSheet({ result, saved, onSave, onClose, t }) {
+export default function ResultSheet({ result, saved, onSave, onClose, onScanAgain, t }) {
   const { C } = useTheme();
   const s = useMemo(() => makeStyles(C), [C]);
   const saving = useRef(false);
@@ -57,7 +57,7 @@ export default function ResultSheet({ result, saved, onSave, onClose, t }) {
             ) : (
               <GradBtn title={t('saveScan')} onPress={save} />
             )}
-            <SecBtn title={t('scanAgain')} onPress={onClose} />
+            <SecBtn title={t('scanAgain')} onPress={onScanAgain} />
           </View>
         </>
       ) : null}

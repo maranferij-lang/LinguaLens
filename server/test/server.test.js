@@ -1,6 +1,9 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { api, start, stop, signUp, fake, CARD, JPEG, limits } = require('./helpers');
+const env = require('../env');
+const quota = require('../quota');
+const store = require('../store');
 
 const DEV = (n) => 'device-' + String(n).padStart(12, '0');
 const scan = (o, body = {}) => api('POST', '/scan', { ...o, body: { image: JPEG, lang: 'en', nativeLang: 'uk', ...body } });
@@ -136,16 +139,106 @@ test('profile and complete account deletion', async () => {
   await api('POST', '/sync', { token: u.token, body: { words: [{ id: 'a1', word: 'mug', updatedAt: 5 }] } });
   assert.equal((await api('DELETE', '/me', { token: u.token })).status, 200);
   assert.equal((await api('GET', '/me', { token: u.token })).status, 401);
-  const db = JSON.stringify(require('../store').list ? await collect() : '');
+  const db = JSON.stringify(await collect());
   assert.ok(!db.includes(u.user.id) && !db.includes(u.email));
   assert.equal((await signUp(u.email)).status, 200, 'the email is free again');
 });
 async function collect() {
-  const store = require('../store');
   const out = [];
   for (const c of ['users', 'emails', 'vault', 'subs', 'resets']) for await (const d of store.list(c)) out.push(d);
   return out;
 }
+
+test('a deleted account is not confused with an ended session', async () => {
+  const u = await signUp();
+  await api('DELETE', '/me', { token: u.token });
+  assert.equal((await api('GET', '/me', { token: u.token })).data.error, 'ACCOUNT_GONE');
+  assert.equal((await scan({ token: u.token, device: DEV(10) })).data.error, 'ACCOUNT_GONE');
+});
+
+test('a deletion that failed halfway can be repeated and does not lock the email', async () => {
+  const u = await signUp();
+  const { del } = store;
+  store.del = (c, id) => (c === 'emails' ? Promise.reject(new Error('storage')) : del(c, id));
+  assert.equal((await api('DELETE', '/me', { token: u.token })).status, 500);
+  store.del = del;
+  assert.equal((await api('DELETE', '/me', { token: u.token })).status, 200);
+  assert.equal((await signUp(u.email)).status, 200);
+});
+
+test('an email claimed by a failed sign-up is free again after a minute', async () => {
+  const u = await signUp();
+  await store.del('users', u.user.id);
+  assert.equal((await signUp(u.email)).status, 409, 'it may be a sign-up in progress');
+  await store.mutate('emails', (await emailDoc(u.user.id)).id, (d) => ({ ...d, at: 1 }));
+  assert.equal((await signUp(u.email)).status, 200);
+});
+async function emailDoc(uid) {
+  for await (const d of store.list('emails')) if (d.data.uid === uid) return d;
+}
+
+test('a sync during the deletion leaves nothing behind', async () => {
+  const { get, mutate } = store;
+  const slow = (f) => async (...a) => (await new Promise((r) => setTimeout(r, Math.random() * 8)), f(...a));
+  store.get = slow(get);
+  store.mutate = slow(mutate);
+  const ids = [];
+  await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+    const u = await signUp();
+    ids.push(u.user.id);
+    const sync = api('POST', '/sync', { token: u.token, body: { words: [{ id: 'a1', word: 'mug', updatedAt: 5 }], stats: { scans: 1 } } });
+    await new Promise((r) => setTimeout(r, i * 3));
+    await api('DELETE', '/me', { token: u.token });
+    await sync;
+  }));
+  Object.assign(store, { get, mutate });
+  const db = JSON.stringify(await collect());
+  assert.deepEqual(ids.filter((id) => db.includes(id)), []);
+});
+
+test('free scans leave a part of the daily budget to subscribers', async () => {
+  const all = 'all_' + new Date().toISOString().slice(0, 10);
+  const { n: before } = (await store.get('quota', all)) || { n: 0 };
+  const max = env.MAX_SCANS_PER_DAY;
+  env.MAX_SCANS_PER_DAY = 100;
+  await store.put('quota', all, { n: 70 });
+  assert.deepEqual((await scan({ device: DEV(11) })).data.error, 'BUSY');
+  assert.equal((await store.get('quota', all)).n, 70, 'refused scans do not eat the reserve');
+  assert.equal((await quota.take('u_pro', quota.utcDay(), true)).denied, undefined);
+  await store.put('quota', all, { n: 100 });
+  assert.equal((await quota.take('u_pro', quota.utcDay(), true)).denied, 'BUSY');
+  env.MAX_SCANS_PER_DAY = max;
+  await store.put('quota', all, { n: before });
+  assert.equal((await scan({ device: DEV(11) })).data.scansLeft, 4, 'and are not charged');
+});
+
+test('a storage failure while counting does not cost a scan', async () => {
+  const { incr } = store;
+  store.incr = (c, id, f) => (id.startsWith('all_') ? Promise.reject(new Error('storage')) : incr(c, id, f));
+  assert.equal((await scan({ device: DEV(12) })).status, 500);
+  store.incr = incr;
+  assert.equal((await scan({ device: DEV(12) })).data.scansLeft, 4);
+});
+
+test('new word translations have a daily ceiling too', async () => {
+  const max = env.MAX_WORDS_PER_DAY;
+  env.MAX_WORDS_PER_DAY = 0;
+  const calls = fake.aiCalls;
+  assert.equal((await api('GET', '/word-of-day?days=2&lang=it&native=pl', { device: DEV(13) })).status, 503);
+  assert.equal(fake.aiCalls, calls);
+  env.MAX_WORDS_PER_DAY = max;
+});
+
+test('turning statistics off erases them', async () => {
+  const send = () => api('POST', '/events', { device: DEV(14), body: { events: [{ name: 'open', day: quota.utcDay() }] } });
+  const count = async () => { let n = 0; for await (const d of store.list('devices')) n += d ? 1 : 0; return n; };
+  const before = await count();
+  assert.equal((await send()).status, 200);
+  assert.equal(await count(), before + 1);
+  assert.equal((await api('DELETE', '/events', { device: DEV(14) })).status, 200);
+  assert.equal(await count(), before);
+  assert.equal((await api('DELETE', '/events', {})).status, 401);
+});
 
 test('legal pages, admin access, unknown routes', async () => {
   const p = await api('GET', '/privacy?lang=uk');

@@ -41,7 +41,7 @@ If Pro ends, nothing is deleted: all words stay and can be reviewed, only new on
 
 ## Cost
 
-The AI bill is the only cost that grows with users. Its ceiling per day is `MAX_SCANS_PER_DAY` × the price of one scan. Find the price of one scan in the Gemini bill after the first hundred scans: divide the amount by the number of scans.
+The AI bill is the only cost that grows with users. Its ceiling per day is `MAX_SCANS_PER_DAY` × the price of one scan. Free scans stop at 70 % of that number, the rest is kept for subscribers. The word of the day adds short text requests, at most `MAX_WORDS_PER_DAY`, and each is paid for only once. Find the price of one scan in the Gemini bill after the first hundred scans: divide the amount by the number of scans.
 
 ## Later
 

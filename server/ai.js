@@ -1,5 +1,6 @@
 // Recognition and translation through Gemini or Claude.
 const env = require('./env');
+const quota = require('./quota');
 const store = require('./store');
 
 const LANG_NAMES = {
@@ -166,6 +167,7 @@ async function translateWord(enWord, lang, nativeLang) {
   const L = LANG_NAMES[lang];
   const N = LANG_NAMES[nativeLang];
   const job = (async () => {
+    if (!(await quota.takeWord())) throw new AiError('AI_BUSY', 'MAX_WORDS_PER_DAY reached');
     const card = cleanCard(
       await callModel(
         `Translate the English concept "${enWord}" for a language learner.\n` +

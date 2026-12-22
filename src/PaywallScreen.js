@@ -273,7 +273,7 @@ const makeStyles = (C) =>
       justifyContent: 'center',
     },
     radioOn: { backgroundColor: C.accent, borderColor: C.accent },
-    planTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    planTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, rowGap: 4 },
     planName: { color: C.dim, ...type(16, F.bold, { noLead: true }) },
     planPer: { color: C.dim, ...type(13, F.reg, { noLead: true }), marginTop: 3 },
     planPrice: { color: C.text, ...type(18, F.extra, { noLead: true }) },

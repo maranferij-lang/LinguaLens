@@ -205,7 +205,13 @@ export default function FlashcardsScreen({
           accessibilityElementsHidden={flipped}
           importantForAccessibility={flipped ? 'no-hide-descendants' : 'auto'}
         >
-          <Press style={s.cardInner} onPress={() => doFlip(true)}>
+          {/* VoiceOver sees the card as one element, so the button inside is also its action */}
+          <Press
+            style={s.cardInner}
+            onPress={() => doFlip(true)}
+            accessibilityActions={[{ name: t('listen') }]}
+            onAccessibilityAction={() => speak(current.word, current.lang)}
+          >
             <Text style={s.cardWord}>{current.word}</Text>
             {current.ipa ? <Text style={s.cardIpa}>{current.ipa}</Text> : null}
             <Press style={s.speakBtn} onPress={() => speak(current.word, current.lang)} accessibilityLabel={t('listen')}>
@@ -225,17 +231,20 @@ export default function FlashcardsScreen({
           accessibilityElementsHidden={!flipped}
           importantForAccessibility={flipped ? 'auto' : 'no-hide-descendants'}
         >
-          <Press style={s.cardInner} onPress={() => doFlip(false)}>
-            {current.photo ? (
-              <StickerLarge word={current} size={136} style={{ marginBottom: 16 }} />
-            ) : null}
-            <Text style={s.cardTranslation}>{current.translation}</Text>
-            {current.example ? (
-              <View style={s.exampleBox}>
-                <Text style={s.example}>“{current.example}”</Text>
-                <Text style={s.exampleTr}>{current.exampleTranslation}</Text>
-              </View>
-            ) : null}
+          <Press style={s.cardBack} onPress={() => doFlip(false)}>
+            {/* With large system text a long example does not fit */}
+            <ScrollView contentContainerStyle={s.cardBackContent} showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
+              {current.photo ? (
+                <StickerLarge word={current} size={136} style={{ marginBottom: 16 }} />
+              ) : null}
+              <Text style={s.cardTranslation}>{current.translation}</Text>
+              {current.example ? (
+                <View style={s.exampleBox}>
+                  <Text style={s.example}>“{current.example}”</Text>
+                  <Text style={s.exampleTr}>{current.exampleTranslation}</Text>
+                </View>
+              ) : null}
+            </ScrollView>
           </Press>
         </Animated.View>
       </View>
@@ -322,6 +331,8 @@ const makeStyles = (C, SHADOW) =>
       backfaceVisibility: 'hidden',
     },
     cardInner: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+    cardBack: { flex: 1 },
+    cardBackContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
     cardWord: { color: C.text, fontSize: 38, letterSpacing: -0.84, fontFamily: F.bold, textAlign: 'center' },
     cardIpa: { color: C.dim, fontSize: 17, marginTop: 10 },
     speakBtn: {

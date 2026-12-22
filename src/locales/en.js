@@ -26,10 +26,11 @@ export default {
   saveScan: 'Save word', saved: 'Saved', scanAgain: 'Scan again', listen: 'Listen',
   scansLeftN: { one: '{n} scan left today', many: '{n} scans left today' },
   scanErrSlow: 'This is taking too long. Try again.', scanErrOffline: 'No connection. Check your internet.',
-  scanErrRate: 'Too many scans in a row. Wait a minute.', scanErrServer: 'That didn’t work. Try again.',
+  scanErrRate: 'Too many scans. Try again later.', scanErrServer: 'That didn’t work. Try again.',
   scanErrBusy: 'Too many people are scanning right now. Try again later.',
   scanErrEmpty: 'Can’t make out the object. Move closer.', scanErrCamera: 'The camera isn’t ready. Try again.',
   sessionEnded: 'Your session has ended. Sign in again, your words are safe on this device.',
+  accountGone: 'This account has been deleted. Your words are safe on this device.',
 
   // dictionary
   dictTitle: 'Words', dictSub: { one: '{n} word · tap to expand', many: '{n} words · tap to expand' },
@@ -71,8 +72,10 @@ export default {
   themeLabel: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
   data: 'Data', inDict: { one: '{n} word saved', many: '{n} words saved' },
   synced: 'Backed up to your account', notSynced: 'Only on this device. Sign in to back them up.', syncFailed: 'Not backed up yet: no connection.',
-  analytics: 'Help improve the app', analyticsHint: 'Usage counters only. No words, photos or email.',
-  clearDict: 'Erase all words', clearTitle: 'Erase all words?', clearMsg: { one: '{n} word will be deleted forever.', many: 'All {n} words will be deleted forever.' }, clear: 'Erase',
+  analytics: 'Help improve the app', analyticsHint: 'Usage counters and crash reports. No words, photos or email.',
+  aiRevoke: 'Stop sending photos to AI',
+  clearDict: 'Erase all words', clearTitle: 'Erase all words?', clearMsg: { one: '{n} word will be deleted forever.', many: 'All {n} words will be deleted forever.' },
+  clearEverywhere: 'They will also disappear from your account and your other devices.', clear: 'Erase',
   about: 'About', replayOnb: 'Watch the intro again', privacy: 'Privacy Policy', terms: 'Terms of Use', support: 'Support', checkConn: 'Check connection',
 
   // sign in

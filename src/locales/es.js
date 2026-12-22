@@ -26,10 +26,11 @@ export default {
   saveScan: 'Guardar palabra', saved: 'Guardada', scanAgain: 'Escanear otra vez', listen: 'Escuchar',
   scansLeftN: { one: 'Te queda {n} escaneo hoy', many: 'Te quedan {n} escaneos hoy' },
   scanErrSlow: 'Está tardando demasiado. Inténtalo otra vez.', scanErrOffline: 'Sin conexión. Revisa tu internet.',
-  scanErrRate: 'Demasiados escaneos seguidos. Espera un minuto.', scanErrServer: 'No ha funcionado. Inténtalo otra vez.',
+  scanErrRate: 'Demasiados escaneos. Inténtalo más tarde.', scanErrServer: 'No ha funcionado. Inténtalo otra vez.',
   scanErrBusy: 'Hay demasiada gente escaneando. Inténtalo más tarde.',
   scanErrEmpty: 'No distingo el objeto. Acércate más.', scanErrCamera: 'La cámara aún no está lista. Inténtalo otra vez.',
   sessionEnded: 'Tu sesión ha terminado. Inicia sesión de nuevo, tus palabras siguen en este dispositivo.',
+  accountGone: 'Esta cuenta se ha eliminado. Tus palabras siguen en este dispositivo.',
 
   // dictionary
   dictTitle: 'Palabras', dictSub: { one: '{n} palabra · toca para abrir', many: '{n} palabras · toca para abrir' },
@@ -71,8 +72,10 @@ export default {
   themeLabel: 'Tema', themeAuto: 'Auto', themeLight: 'Claro', themeDark: 'Oscuro',
   data: 'Datos', inDict: { one: '{n} palabra guardada', many: '{n} palabras guardadas' },
   synced: 'Con copia en tu cuenta', notSynced: 'Solo en este dispositivo. Inicia sesión para tener una copia.', syncFailed: 'Aún sin copia: no hay conexión.',
-  analytics: 'Ayudar a mejorar la app', analyticsHint: 'Solo contadores de uso. Sin palabras, fotos ni email.',
-  clearDict: 'Borrar todas las palabras', clearTitle: '¿Borrar todas las palabras?', clearMsg: { one: '{n} palabra se eliminará para siempre.', many: 'Las {n} palabras se eliminarán para siempre.' }, clear: 'Borrar',
+  analytics: 'Ayudar a mejorar la app', analyticsHint: 'Contadores de uso e informes de fallos. Sin palabras, fotos ni email.',
+  aiRevoke: 'Dejar de enviar fotos a la IA',
+  clearDict: 'Borrar todas las palabras', clearTitle: '¿Borrar todas las palabras?', clearMsg: { one: '{n} palabra se eliminará para siempre.', many: 'Las {n} palabras se eliminarán para siempre.' },
+  clearEverywhere: 'También desaparecerán de tu cuenta y de tus otros dispositivos.', clear: 'Borrar',
   about: 'Acerca de', replayOnb: 'Ver la introducción otra vez', privacy: 'Privacidad', terms: 'Condiciones de uso', support: 'Soporte', checkConn: 'Comprobar conexión',
 
   // sign in

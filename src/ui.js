@@ -214,29 +214,33 @@ export function Sheet({ visible, onClose, children, closeLabel }) {
 
   if (!visible && !shown) return null;
   return (
-    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal pointerEvents={visible ? 'auto' : 'none'}>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)', opacity: a }]}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel} />
-      </Animated.View>
-      <Animated.View
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 0,
-          maxHeight: height - insets.top - 24,
-          backgroundColor: C.sheet,
-          borderTopLeftRadius: R.xl,
-          borderTopRightRadius: R.xl,
-          transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [travel(height * 0.6), 0] }) }],
-          opacity: travel(1) ? 1 : a,
-        }}
-      >
-        <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: C.card3, alignSelf: 'center', marginTop: 10 }} />
-        <ScrollView bounces={false} contentContainerStyle={{ padding: 24, paddingTop: 14, paddingBottom: Math.max(insets.bottom, 12) + 12 }}>
-          {last.current}
-        </ScrollView>
-      </Animated.View>
+    // While the panel is leaving it still takes the touches: the second tap of a double tap
+    // must not reach the shutter or the tab bar behind it
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+      <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'auto' : 'none'}>
+        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)', opacity: a }]}>
+          <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityRole="button" accessibilityLabel={closeLabel} />
+        </Animated.View>
+        <Animated.View
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            maxHeight: height - insets.top - 24,
+            backgroundColor: C.sheet,
+            borderTopLeftRadius: R.xl,
+            borderTopRightRadius: R.xl,
+            transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [travel(height * 0.6), 0] }) }],
+            opacity: travel(1) ? 1 : a,
+          }}
+        >
+          <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: C.card3, alignSelf: 'center', marginTop: 10 }} />
+          <ScrollView bounces={false} contentContainerStyle={{ padding: 24, paddingTop: 14, paddingBottom: Math.max(insets.bottom, 12) + 12 }}>
+            {last.current}
+          </ScrollView>
+        </Animated.View>
+      </View>
     </View>
   );
 }

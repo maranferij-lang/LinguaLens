@@ -50,6 +50,7 @@ function verifyTransaction(jws, root) {
   return {
     id: String(p.originalTransactionId),
     productId: String(p.productId),
+    boughtAt: Number(p.purchaseDate) || 0, // start of the paid period
     until: p.revocationDate ? 0 : Number(p.expiresDate),
     trial: p.offerDiscountType === 'FREE_TRIAL',
     signedAt: Number(p.signedDate) || 0,

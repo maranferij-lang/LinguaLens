@@ -46,6 +46,7 @@ let base;
 async function start() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = 'http://127.0.0.1:' + server.address().port;
+  return base;
 }
 const stop = () => new Promise((r) => { server.closeAllConnections(); server.close(r); });
 

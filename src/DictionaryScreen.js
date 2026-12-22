@@ -116,7 +116,16 @@ export default function DictionaryScreen({ words, onDelete, onScan, t }) {
         renderItem={({ item }) => {
           const open = openId === item.id;
           return (
-            <Pressable style={s.card} onPress={() => toggle(item.id)} accessibilityState={{ expanded: open }}>
+            // VoiceOver sees the row as one element, so the buttons inside are also its actions
+            <Pressable
+              style={s.card}
+              onPress={() => toggle(item.id)}
+              accessibilityState={{ expanded: open }}
+              accessibilityActions={[{ name: t('listen') }, { name: t('delete') }]}
+              onAccessibilityAction={(e) =>
+                e.nativeEvent.actionName === t('delete') ? confirmDelete(item) : speak(item.word, item.lang)
+              }
+            >
               <View style={s.rowTop}>
                 <Sticker word={item} size={48} />
                 <View style={{ flex: 1 }}>

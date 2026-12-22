@@ -41,7 +41,8 @@ const config = {
   RATE_PER_MIN: num('RATE_PER_MIN', 20),
   FREE_SCANS_PER_DAY: num('FREE_SCANS_PER_DAY', 5),
   PRO_SCANS_PER_DAY: num('PRO_SCANS_PER_DAY', 300), // fair use, stops a leaked token from draining the budget
-  MAX_SCANS_PER_DAY: num('MAX_SCANS_PER_DAY', 5000), // the whole service: a hard ceiling on the AI bill
+  MAX_SCANS_PER_DAY: num('MAX_SCANS_PER_DAY', 5000), // the whole service: a hard ceiling on the bill for scans
+  MAX_WORDS_PER_DAY: num('MAX_WORDS_PER_DAY', 2000), // new translations for the word of the day, short and cheap
   APPLE_BUNDLE_ID: env.APPLE_BUNDLE_ID || 'com.marik.lingualens',
   SUPPORT_EMAIL: env.SUPPORT_EMAIL || '',
   LEGAL_NAME: env.LEGAL_NAME || 'LinguaLens',

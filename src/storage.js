@@ -16,6 +16,7 @@ export const KEYS = {
   sub: 'll_sub_v2',
   subTracked: 'll_sub_tracked_v1',
   events: 'll_events_v1',
+  eraseStats: 'll_erase_stats_v1', // statistics were turned off, the server has not confirmed erasing yet
 };
 
 // Keys that could not be read. Writing over them would destroy data that may still be there.
@@ -61,15 +62,9 @@ export async function save(key, value) {
 // ---- several accounts on one phone ----
 // Another person signs in: the previous dictionary is put aside under its owner's id
 // and comes back when they return.
-const OWNED = [KEYS.words, KEYS.activity, KEYS.stats, KEYS.seen, KEYS.sync];
+const vaultKey = (uid) => 'll_vault_' + uid;
 
-export async function swapOwner(from, to) {
-  const current = await AsyncStorage.multiGet(OWNED);
-  await AsyncStorage.setItem('ll_vault_' + from, JSON.stringify(current));
-  const raw = await AsyncStorage.getItem('ll_vault_' + to);
-  await AsyncStorage.multiRemove(OWNED);
-  if (raw) {
-    await AsyncStorage.multiSet(JSON.parse(raw).filter(([, v]) => v != null));
-    await AsyncStorage.removeItem('ll_vault_' + to);
-  }
-}
+// Unlike save(), a failure is an error: the caller is about to replace what is on the screen
+export const putAside = (uid, data) => AsyncStorage.setItem(vaultKey(uid), JSON.stringify(data));
+export const loadAside = (uid) => load(vaultKey(uid), null);
+export const dropAside = (uid) => save(vaultKey(uid), null);

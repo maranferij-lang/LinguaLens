@@ -50,7 +50,14 @@ export default function WordOfDayCard({ word, failed, onRetry, saved, onSave, t 
 
   return (
     <FadeIn>
-      <Press onPress={toggle} style={{ marginBottom: 12 }} accessibilityState={{ expanded: open }}>
+      {/* VoiceOver sees the card as one element, so the buttons inside are also its actions */}
+      <Press
+        onPress={toggle}
+        style={{ marginBottom: 12 }}
+        accessibilityState={{ expanded: open }}
+        accessibilityActions={[{ name: t('listen') }, ...(saved ? [] : [{ name: t('saveWord') }])]}
+        onAccessibilityAction={(e) => (e.nativeEvent.actionName === t('saveWord') ? onSave() : speak(word.word, word.lang))}
+      >
         <View style={[s.card, SHADOW]}>
           <View style={s.head}>
             <View style={s.badge}>

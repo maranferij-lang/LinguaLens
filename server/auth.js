@@ -92,8 +92,13 @@ async function register(body) {
   };
   // The search above is not atomic: two simultaneous sign-ups would create two accounts
   // with one email. Creating the email document is atomic, so only one of them wins.
-  if (!(await store.create('emails', emailId(email), { uid: user.id }))) {
-    return { error: 'EMAIL_TAKEN', status: 409 };
+  const claim = { uid: user.id, at: Date.now() };
+  if (!(await store.create('emails', emailId(email), claim))) {
+    // A claim without an account is left by a failure halfway. A fresh one may be a sign-up in progress.
+    const old = await store.get('emails', emailId(email));
+    const stale = old && Date.now() - (old.at || 0) > 60000 && !(await store.get('users', old.uid));
+    if (!stale) return { error: 'EMAIL_TAKEN', status: 409 };
+    await store.put('emails', emailId(email), claim);
   }
   try {
     await store.put('users', user.id, user);
@@ -117,6 +122,8 @@ async function userFromRequest(req) {
   const payload = h.startsWith('Bearer ') ? verify(h.slice(7)) : null;
   if (!payload) return null;
   const user = await store.get('users', payload.uid);
+  // The app must know the difference: words of a deleted account become a guest's words again
+  if (!user) req.accountGone = true;
   return user && (user.tv || 0) === (payload.tv || 0) ? user : null;
 }
 
@@ -171,10 +178,11 @@ async function reset(body) {
   return next ? session(next) : { error: 'BAD_CODE', status: 400 };
 }
 
+// The account itself goes last: while it exists, a failed deletion can be repeated
 async function remove(user) {
-  await store.del('users', user.id);
-  await store.del('emails', emailId(user.email));
   await store.del('resets', emailId(user.email));
+  await store.del('emails', emailId(user.email));
+  await store.del('users', user.id);
 }
 
 module.exports = { register, login, forgot, reset, remove, userFromRequest, updateProfile, publicUser };

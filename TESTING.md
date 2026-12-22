@@ -2,7 +2,7 @@
 
 ## On the computer
 
-`npm test`, `npm run test:server` and `npm run bundle`. They cover the logic: reviews, streaks, sync, limits, translations, purchase signatures, quotas. They do not replace a real iPhone.
+`npm test`, `npm run test:server` and `npm run bundle`. They cover the logic: reviews, streaks, sync, limits, translations, purchase signatures, quotas. `test/app.test.mjs` runs whole stories with two phones against the real server: a deleted account, two people on one phone, a purchase without a connection. They do not replace a real iPhone.
 
 ## Expo Go
 
@@ -22,6 +22,7 @@ Install from TestFlight. Tick everything, ideally on a small iPhone (SE) and a l
 - [ ] The interface is in the language of the phone
 - [ ] After "Continue" the system asks about notifications, then the camera
 - [ ] The first shutter press asks for consent. "Not now" sends nothing
+- [ ] Settings → Data → "Stop sending photos to AI": the next shutter press asks again
 
 **Scan**
 - [ ] A cup, a chair, a phone: the right word in about 2 seconds, the sticker follows the outline of the object
@@ -39,6 +40,8 @@ Install from TestFlight. Tick everything, ideally on a small iPhone (SE) and a l
 - [ ] Sign up, sign in on a second device: the words arrive. Delete one there: it disappears here
 - [ ] A password reset email arrives and is not in spam
 - [ ] Delete the account: signing in is no longer possible, the words on the phone remain
+- [ ] Sign out, "Erase all words", sign in: the words are back
+- [ ] A guest's words are there after restoring an iCloud backup on another iPhone
 
 **Pro** (TestFlight or a sandbox account)
 - [ ] The paywall shows four prices in the currency of the store, the year has a free trial
@@ -46,6 +49,8 @@ Install from TestFlight. Tick everything, ideally on a small iPhone (SE) and a l
 - [ ] Delete the app, install it again, "Restore purchases": Pro is back
 - [ ] Cancel and wait until the sandbox period ends: Pro turns off by itself
 - [ ] Closing the Apple window without buying shows no error
+- [ ] Airplane mode right after paying: a message that Pro will turn on later. Connection back: it does within a minute
+- [ ] "Restore purchases", close the Apple ID window: no message that the App Store is unavailable
 
 **Daily word**
 - [ ] A notification comes at the chosen hour and opens Learn
@@ -53,4 +58,5 @@ Install from TestFlight. Tick everything, ideally on a small iPhone (SE) and a l
 
 **System**
 - [ ] Dark theme, large text, VoiceOver: the shutter and all icons have names
+- [ ] VoiceOver: a word can be heard and deleted through the actions of its row, the word of the day can be saved
 - [ ] A phone call or locking the screen during a scan does not break the camera

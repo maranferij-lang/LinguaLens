@@ -91,12 +91,14 @@ const checkApp = (req) => {
   if (env.APP_TOKEN && !sameSecret(req.headers['x-app-token'] || '', env.APP_TOKEN)) throw new HttpError(401, 'NO_ACCESS');
 };
 
+const noSession = (req) => new HttpError(401, req.accountGone ? 'ACCOUNT_GONE' : 'UNAUTHORIZED');
+
 // Who is asking: an account, or an installation without one
 async function caller(req) {
   const user = await auth.userFromRequest(req);
   // A session was sent but it is no longer valid: say so instead of quietly treating
   // the person as a guest, otherwise the app never learns that it has to sign in again.
-  if (!user && req.headers.authorization) throw new HttpError(401, 'UNAUTHORIZED');
+  if (!user && req.headers.authorization) throw noSession(req);
   if (!user) checkApp(req);
   const device = deviceOf(req);
   if (!user && !device) throw new HttpError(401, 'NO_ACCESS');
@@ -104,7 +106,7 @@ async function caller(req) {
 }
 async function needUser(req) {
   const user = await auth.userFromRequest(req);
-  if (!user) throw new HttpError(401, 'UNAUTHORIZED');
+  if (!user) throw noSession(req);
   return user;
 }
 const limit = (key, max, ms = MIN, code = 'RATE') => {
@@ -142,13 +144,20 @@ const routes = {
     await vault.wipe(user.id);
     await store.del('subs', 'u_' + user.id);
     await auth.remove(user);
+    // A sync that was running at this moment could have written the words again
+    await vault.wipe(user.id).catch((e) => console.error('wipe:', e.message));
     return [200, { ok: true }];
   },
 
   'POST /sync': async (req) => {
     const user = await needUser(req);
     limit('sync:' + user.id, 30);
-    return [200, await vault.sync(user.id, await readJson(req, 3 * 1024 * 1024))];
+    const out = await vault.sync(user.id, await readJson(req, 3 * 1024 * 1024));
+    if (!(await store.get('users', user.id))) {
+      await vault.wipe(user.id); // deleted while we were writing
+      throw new HttpError(401, 'ACCOUNT_GONE');
+    }
+    return [200, out];
   },
 
   // ?days=7&lang=en&native=uk&from=2026-07-21 (from = the user's local date)
@@ -179,9 +188,8 @@ const routes = {
   'POST /scan': async (req) => {
     const t0 = Date.now();
     const who = await caller(req);
-    limit('scan:' + clientIp(req), env.RATE_PER_MIN);
-    limit('tries:' + who.principal, 400, 24 * 60 * MIN); // empty scans are free for the person, not for us
-    if (!who.user) limit('scanday:' + clientIp(req), 300, 24 * 60 * MIN); // many "devices" behind one address
+    limit('scan:' + who.principal, env.RATE_PER_MIN);
+    limit('scan:' + clientIp(req), env.RATE_PER_MIN * 6); // a school or a mobile operator shares one address
     // The app sends a 1024 px JPEG, 150-400 KB in base64
     const body = await readJson(req, 4 * 1024 * 1024);
     if (typeof body.image !== 'string' || !body.image.startsWith('/9j/') || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.image)) {
@@ -191,6 +199,10 @@ const routes = {
     const native = ai.isLang(body.nativeLang) ? body.nativeLang : 'uk';
 
     const sub = await subs.status([who.principal, who.device]);
+    // Empty scans are free for the person, not for us
+    limit('tries:' + who.principal, sub.pro ? 600 : 60, 24 * 60 * MIN);
+    // Many "devices" or accounts behind one address
+    if (!sub.pro) limit('scanday:' + clientIp(req), 300, 24 * 60 * MIN, 'BUSY');
     const ticket = await quota.take(who.principal, quota.localDay(body.day), sub.pro);
     if (ticket.denied === 'SCAN_LIMIT') return [402, { error: 'SCAN_LIMIT' }];
     if (ticket.denied) return [ticket.denied === 'RATE' ? 429 : 503, { error: ticket.denied }];
@@ -241,6 +253,16 @@ const routes = {
     limit('ev:' + device, 20);
     limit('ev:' + clientIp(req), 120);
     await kpi.track(device, await readJson(req, 64 * 1024));
+    return [200, { ok: true }];
+  },
+  // Statistics are turned off in Settings: what has been collected goes too.
+  // Nobody else can find this record, it is not connected to an account.
+  'DELETE /events': async (req) => {
+    checkApp(req);
+    const device = deviceOf(req);
+    if (!device) throw new HttpError(401, 'NO_ACCESS');
+    limit('ev:' + device, 20);
+    await store.del('devices', device);
     return [200, { ok: true }];
   },
   // curl -H "authorization: Bearer $ADMIN_TOKEN" https://.../admin/kpi?from=2027-01-01

@@ -9,11 +9,12 @@
 | Sessions | HMAC-SHA256 token for 180 days, in the Keychain. A new password signs out every other device |
 | Password reset | a 6-digit code by email, short-lived, with few attempts. The answer is the same for an unknown address |
 | Guessing a password | limits per address and per account |
-| AI bill | free scans per installation, a fair-use limit for Pro, and one ceiling for the whole service per day. Counted in the database, so they survive a restart |
+| AI bill | free scans per installation, a fair-use limit for Pro, and one ceiling for the whole service per day. Free scans stop at 70 % of it, so a flood of free scans cannot switch Pro off. Translations for the word of the day have their own ceiling, `MAX_WORDS_PER_DAY`. Counted in the database, so they survive a restart |
 | Subscription | the server checks Apple's signature up to the pinned Apple root certificate. A jailbroken phone cannot declare itself Pro on the server |
 | Purchases of one Apple ID | at most 6 accounts and devices |
 | Photos | go through the server's memory to the AI provider and are not written anywhere |
 | Account deletion | erases the account, the words and the codes at once |
+| Statistics | turning them off in Settings erases what the server has |
 | Logs | no email, words or tokens |
 | Client address | the last entry of `X-Forwarded-For`, which is written by Cloud Run and not by the client |
 | Start in the cloud | refused without a database and secrets |

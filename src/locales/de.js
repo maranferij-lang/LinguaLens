@@ -26,10 +26,11 @@ export default {
   saveScan: 'Wort speichern', saved: 'Gespeichert', scanAgain: 'Nochmal scannen', listen: 'Anhören',
   scansLeftN: { one: 'Heute noch {n} Scan', many: 'Heute noch {n} Scans' },
   scanErrSlow: 'Das dauert zu lange. Versuch es nochmal.', scanErrOffline: 'Keine Verbindung. Prüfe dein Internet.',
-  scanErrRate: 'Zu viele Scans hintereinander. Warte eine Minute.', scanErrServer: 'Das hat nicht geklappt. Versuch es nochmal.',
+  scanErrRate: 'Zu viele Scans. Versuch es später nochmal.', scanErrServer: 'Das hat nicht geklappt. Versuch es nochmal.',
   scanErrBusy: 'Gerade scannen zu viele Leute. Versuch es später.',
   scanErrEmpty: 'Ich erkenne das Objekt nicht. Geh näher ran.', scanErrCamera: 'Die Kamera ist noch nicht bereit. Versuch es nochmal.',
   sessionEnded: 'Deine Sitzung ist abgelaufen. Melde dich neu an, deine Wörter sind auf diesem Gerät sicher.',
+  accountGone: 'Dieses Konto wurde gelöscht. Deine Wörter sind auf diesem Gerät sicher.',
 
   // dictionary
   dictTitle: 'Wörter', dictSub: { one: '{n} Wort · zum Öffnen tippen', many: '{n} Wörter · zum Öffnen tippen' },
@@ -71,8 +72,10 @@ export default {
   themeLabel: 'Design', themeAuto: 'Auto', themeLight: 'Hell', themeDark: 'Dunkel',
   data: 'Daten', inDict: { one: '{n} Wort gespeichert', many: '{n} Wörter gespeichert' },
   synced: 'In deinem Konto gesichert', notSynced: 'Nur auf diesem Gerät. Melde dich an, um sie zu sichern.', syncFailed: 'Noch nicht gesichert: keine Verbindung.',
-  analytics: 'Hilf, die App zu verbessern', analyticsHint: 'Nur Nutzungszähler. Keine Wörter, Fotos oder E-Mail.',
-  clearDict: 'Alle Wörter löschen', clearTitle: 'Alle Wörter löschen?', clearMsg: { one: '{n} Wort wird endgültig gelöscht.', many: 'Alle {n} Wörter werden endgültig gelöscht.' }, clear: 'Löschen',
+  analytics: 'Hilf, die App zu verbessern', analyticsHint: 'Nutzungszähler und Absturzberichte. Keine Wörter, Fotos oder E-Mail.',
+  aiRevoke: 'Keine Fotos mehr an die KI senden',
+  clearDict: 'Alle Wörter löschen', clearTitle: 'Alle Wörter löschen?', clearMsg: { one: '{n} Wort wird endgültig gelöscht.', many: 'Alle {n} Wörter werden endgültig gelöscht.' },
+  clearEverywhere: 'Sie verschwinden auch aus deinem Konto und von deinen anderen Geräten.', clear: 'Löschen',
   about: 'Über die App', replayOnb: 'Intro nochmal ansehen', privacy: 'Datenschutz', terms: 'Nutzungsbedingungen', support: 'Support', checkConn: 'Verbindung prüfen',
 
   // sign in

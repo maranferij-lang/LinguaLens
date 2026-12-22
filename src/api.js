@@ -39,7 +39,8 @@ export async function request(path, { method = 'GET', body, timeout = 20000 } = 
 
     const err = fail(data?.error || 'HTTP_' + res.status, res.status);
     // Only for the session that made the request: a late answer must not end a new one
-    if (err.code === 'UNAUTHORIZED' && sentToken && sentToken === token) onSessionDead?.();
+    const dead = err.code === 'UNAUTHORIZED' || err.code === 'ACCOUNT_GONE';
+    if (dead && sentToken && sentToken === token) onSessionDead?.(err.code);
     throw err;
   } catch (e) {
     if (e.code) throw e;
@@ -90,6 +91,7 @@ export const apiSync = (payload) => post('/sync', payload, 40000);
 export const apiSubscription = () => request('/subscription');
 export const apiSubmitPurchases = (transactions) => post('/subscription', { transactions });
 export const apiEvents = (body) => post('/events', body);
+export const apiEraseStats = () => request('/events', { method: 'DELETE' });
 export const apiWordOfDay = (days, lang, native) =>
   request(`/word-of-day?days=${days}&lang=${lang}&native=${native}&from=${localDayKey()}`, { timeout: 45000 });
 

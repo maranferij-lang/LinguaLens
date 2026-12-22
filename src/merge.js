@@ -7,7 +7,14 @@
 // Fields that make sense only on this device
 const toServer = ({ dirty, photo, ratio, ...w }) => w;
 
-export const touch = (w, now = Date.now()) => ({ ...w, updatedAt: now, dirty: true });
+// Always later than the previous change, even if the clock of this phone is behind:
+// otherwise the server would take the new version for an old one
+const after = (w, now) => Math.max(now, (w.updatedAt || 0) + 1);
+
+export const touch = (w, now = Date.now()) => ({ ...w, updatedAt: after(w, now), dirty: true });
+
+// { id: time } for the words that are being deleted
+export const tombstones = (words, now = Date.now()) => Object.fromEntries(words.map((w) => [w.id, after(w, now)]));
 
 export function makePayload(words, sync, stats, activity, max = 1000) {
   return {
@@ -19,45 +26,76 @@ export function makePayload(words, sync, stats, activity, max = 1000) {
   };
 }
 
+// The photo never leaves the phone, and the outline describes this very photo
+const withPhoto = (w, from) =>
+  from?.photo ? { ...w, photo: from.photo, ratio: from.ratio, box: from.box, outline: from.outline } : w;
+
+const spelling = (w) => (w.lang || 'en') + ':' + String(w.word || '').trim().toLowerCase();
+
+// The same word saved on two phones, or by a guest who already had it in the account, is one card.
+// Which copy stays depends only on what never changes, so every phone makes the same choice.
+export function dedupe(words, now = Date.now()) {
+  const kept = new Map();
+  const extra = [];
+  for (const w of words) {
+    const other = kept.get(spelling(w));
+    if (!other) {
+      kept.set(spelling(w), w);
+      continue;
+    }
+    const first = (w.addedAt || 0) - (other.addedAt || 0) || (w.id < other.id ? -1 : 1);
+    const [stays, goes] = first < 0 ? [w, other] : [other, w];
+    const better = (goes.srs?.reps || 0) > (stays.srs?.reps || 0) ? touch({ ...stays, srs: goes.srs }, now) : stays;
+    kept.set(spelling(w), better.photo ? better : withPhoto(better, goes));
+    extra.push(goes);
+  }
+  return { words: extra.length ? [...kept.values()] : words, deleted: tombstones(extra, now) };
+}
+
 // The state may have changed while the request was in flight: `words` and `sync` are current,
 // `sent` is what went out.
-export function applyResponse(words, sync, sent, res) {
+export function applyResponse(words, sync, sent, res, now = Date.now()) {
   const sentAt = new Map(sent.words.map((w) => [w.id, w.updatedAt]));
   const remote = new Map((res.words || []).map((w) => [w.id, w]));
   const gone = new Set(res.deleted || []);
 
-  const next = [];
+  let next = [];
   let changed = false;
+  const removed = new Map();
   for (const w of words) {
     const delivered = w.dirty && sentAt.get(w.id) === w.updatedAt;
     const mine = w.dirty && !delivered; // edited after sending: the local version is newer
     const r = remote.get(w.id);
     remote.delete(w.id);
-    if (gone.has(w.id) && !mine) {
-      changed = true;
-      continue;
-    }
     if (mine) {
       next.push(w);
-    } else if (r && r.updatedAt > (w.updatedAt || 0)) {
+    } else if (gone.has(w.id)) {
       changed = true;
-      next.push({ ...r, photo: w.photo, ratio: w.ratio });
+      removed.set(spelling(w), w);
+    } else if (r) {
+      // Also for what was just delivered: the server may have corrected the time or refused the change
+      changed = true;
+      next.push(withPhoto(r, w));
     } else if (delivered) {
       changed = true;
       const { dirty, ...clean } = w;
       next.push(clean);
     } else next.push(w);
   }
-  for (const r of remote.values()) {
-    if (sync.deleted?.[r.id]) continue; // deleted here just now, the server will learn next time
-    changed = true;
-    next.push(r);
-  }
 
   const deleted = Object.fromEntries(
     Object.entries(sync.deleted || {}).filter(([id, at]) => sent.deleted[id] !== at)
   );
-  return { words: changed ? next : words, sync: { ...sync, since: res.now, deleted } };
+  let extra = {};
+  // A word deleted here after sending: the server will learn next time. If the deletion was sent
+  // and the word is here all the same, it was changed on another phone later, so it stays.
+  // If another phone has already merged two copies, the one that stays inherits the photo from here.
+  const fresh = [...remote.values()].filter((r) => !deleted[r.id]).map((r) => withPhoto(r, removed.get(spelling(r))));
+  if (fresh.length) {
+    changed = true;
+    ({ words: next, deleted: extra } = dedupe([...next, ...fresh], now));
+  }
+  return { words: changed ? next : words, sync: { ...sync, since: res.now, deleted: { ...deleted, ...extra } } };
 }
 
 // Counters only grow: the larger one is the more complete one
@@ -74,6 +112,6 @@ export function mergeMax(a = {}, b = {}) {
 
 // A new word with the same spelling in the same language is a duplicate
 export function hasWord(words, word, lang) {
-  const k = String(word || '').trim().toLowerCase();
-  return words.some((w) => (w.lang || 'en') === lang && String(w.word).trim().toLowerCase() === k);
+  const k = spelling({ word, lang });
+  return words.some((w) => spelling(w) === k);
 }

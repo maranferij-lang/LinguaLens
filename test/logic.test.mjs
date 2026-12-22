@@ -4,7 +4,7 @@ import { cropSquare, outlinePath } from '../src/crop.js';
 import { DAY, activeDaysOf, localDayKey, streakOf } from '../src/dates.js';
 import { LANGS, changeLangs, defaultLangs } from '../src/langs.js';
 import { FREE, LANG_COUNT, afterScan, canSaveWord, canUseLanguage, isPro, scansLeft } from '../src/limits.js';
-import { applyResponse, hasWord, makePayload, mergeMax, touch } from '../src/merge.js';
+import { applyResponse, dedupe, hasWord, makePayload, mergeMax, tombstones, touch } from '../src/merge.js';
 import { PLANS, withSavings } from '../src/plans.js';
 import { buildQuestions, quizReady } from '../src/quiz.js';
 import { applyReview, dueWords, newSrs, nextDueText } from '../src/srs.js';
@@ -150,15 +150,47 @@ test('sync: changes from another device arrive, the local photo stays', () => {
   const mine = [word(1, { updatedAt: 5, photo: 'a.jpg' }), word(2, { updatedAt: 5 })];
   const sync = { uid: 'u', since: 0, deleted: { w9: 1 } };
   const sent = makePayload(mine, sync, {}, {});
+  sync.deleted = { ...sync.deleted, w8: 7 }; // deleted while the request was in flight
   const r = applyResponse(mine, sync, sent, {
     now: 9,
-    words: [word(1, { updatedAt: 8, translation: 'нове' }), word(3, { updatedAt: 8 }), word(9, { updatedAt: 8 })],
+    words: [word(1, { updatedAt: 8, translation: 'нове' }), word(3, { updatedAt: 8 }), word(8, { updatedAt: 6 }), word(9, { updatedAt: 8 })],
     deleted: ['w2'],
   });
-  assert.deepEqual(r.words.map((w) => w.id), ['w1', 'w3']);
+  // w9 was deleted here, but the server has answered with a later version from another phone
+  assert.deepEqual(r.words.map((w) => w.id), ['w1', 'w3', 'w9']);
   assert.equal(r.words[0].translation, 'нове');
   assert.equal(r.words[0].photo, 'a.jpg');
-  assert.deepEqual(r.sync.deleted, {}); // delivered
+  assert.deepEqual(r.sync.deleted, { w8: 7 });
+});
+
+test('sync: a wrong clock on the phone changes nothing', () => {
+  // behind: an edit is still newer than what it edits, so is a deletion
+  assert.equal(touch(word(1, { updatedAt: 500 }), 100).updatedAt, 501);
+  assert.deepEqual(tombstones([word(1, { updatedAt: 500 }), word(2)], 100), { w1: 501, w2: 100 });
+  // ahead: after delivery the word gets the time of the server, otherwise it would ignore other phones
+  const mine = [touch(word(1, { photo: 'a.jpg' }), 9000)];
+  const sync = { uid: 'u', since: 0, deleted: {} };
+  const r = applyResponse(mine, sync, makePayload(mine, sync, {}, {}), { now: 50, words: [word(1, { updatedAt: 50 })], deleted: [] });
+  assert.deepEqual([r.words[0].updatedAt, r.words[0].dirty, r.words[0].photo], [50, undefined, 'a.jpg']);
+});
+
+test('two copies of one word: every phone keeps the same one, nothing of value is lost', () => {
+  const srs = (reps) => ({ box: 0, due: 0, reps, correct: 0 });
+  const a = word(1, { word: 'Cup', addedAt: 10, srs: srs(1) });
+  const b = word(2, { word: 'cup', addedAt: 20, srs: srs(5), photo: 'b.jpg', outline: [[1, 1]], updatedAt: 90 });
+  for (const list of [[a, b], [b, a]]) {
+    const r = dedupe(list, 50);
+    assert.equal(r.words.length, 1);
+    const [w] = r.words;
+    assert.deepEqual([w.id, w.srs.reps, w.photo, w.outline, w.dirty], ['w1', 5, 'b.jpg', [[1, 1]], true]);
+    assert.deepEqual(r.deleted, { w2: 91 });
+  }
+  const same = [a, word(3), word(4, { word: 'cup', lang: 'de' })];
+  assert.equal(dedupe(same).words, same);
+  // another phone was first to merge them: the copy with the photo is gone, the other one is new here
+  const sync = { uid: 'u', since: 5, deleted: {} };
+  const r = applyResponse([b], sync, makePayload([b], sync, {}, {}), { now: 99, words: [{ ...a, updatedAt: 95 }], deleted: ['w2'] });
+  assert.deepEqual(r.words.map((w) => [w.id, w.photo]), [['w1', 'b.jpg']]);
 });
 
 test('counters and duplicates', () => {

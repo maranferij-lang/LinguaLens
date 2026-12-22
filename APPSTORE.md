@@ -77,12 +77,13 @@ Privacy: https://YOUR-ADDRESS.run.app/privacy
 | Contact Info → Email Address, Name | yes | App Functionality |
 | User Content → Photos or Videos | no | App Functionality |
 | User Content → Other User Content (saved words) | yes | App Functionality |
+| Identifiers → User ID (the id of the account) | yes | App Functionality |
 | Identifiers → Device ID (the random id of the installation) | yes | App Functionality, Analytics |
 | Purchases → Purchase History | yes | App Functionality |
 | Usage Data → Product Interaction | yes | Analytics |
 | Diagnostics → Crash Data | yes | Analytics |
 
-Usage statistics are on by default and can be turned off in Settings. In the EU an id stored on the phone for statistics may require consent beforehand (ePrivacy). If you want no risk there, set `analytics: false` as the default in `src/useLingua.js`, but then the KPIs are measured only on those who turned it on. This is your decision, better with a lawyer.
+Usage statistics are on by default. Turning them off in Settings also erases what the server has. In the EU an id stored on the phone for statistics may require consent beforehand (ePrivacy). If you want no risk there, set `analytics: false` as the default in `src/useLingua.js`, but then the KPIs are measured only on those who turned it on. This is your decision, better with a lawyer.
 
 ## 6. Notes for the reviewer
 
@@ -102,6 +103,7 @@ The app works without an account.
 | Guideline | Where it is done |
 |---|---|
 | 5.1.2(i) consent before sending data to third-party AI | the window before the first scan names Google Gemini |
+| 5.1.1(ii) a consent can be taken back | Settings → Data → Stop sending photos to AI |
 | 5.1.1(v) account deletion | Settings → Delete account |
 | 3.1.2 subscription terms | price, period, trial end date, Terms and Privacy on the paywall |
 | 3.1.1 restore purchases | the paywall |

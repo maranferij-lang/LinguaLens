@@ -22,6 +22,7 @@ import ProfileScreen from './src/ProfileScreen';
 import ResultSheet from './src/ResultSheet';
 import ScannerScreen from './src/ScannerScreen';
 import SettingsScreen from './src/SettingsScreen';
+import { AI_PROVIDER } from './src/config';
 import { IcBook, IcCards, IcScan, IcSliders, IcUser } from './src/icons';
 import { SPRING } from './src/motion';
 import { F, THEMES, ThemeProvider, resolveThemeKey } from './src/theme';
@@ -70,7 +71,8 @@ export default function App() {
 
   // Before the shot: first the consent to send photos, then the daily limit
   function guard() {
-    if (!settings.aiConsent) {
+    // The consent names the company: if it changes in a later version, the question is asked again
+    if (settings.aiConsent !== AI_PROVIDER) {
       setAskConsent(true);
       return false;
     }
@@ -208,13 +210,23 @@ export default function App() {
       <ConsentSheet
         visible={askConsent}
         onAgree={() => {
-          app.saveSettings({ aiConsent: Date.now() });
+          app.saveSettings({ aiConsent: AI_PROVIDER });
           setAskConsent(false);
         }}
         onClose={() => setAskConsent(false)}
         t={t}
       />
-      <ResultSheet result={scan.result} saved={scan.saved} onSave={app.saveScan} onClose={app.closeScan} t={t} />
+      <ResultSheet
+        result={scan.result}
+        saved={scan.saved}
+        onSave={app.saveScan}
+        onClose={app.closeScan}
+        onScanAgain={() => {
+          app.closeScan();
+          setTab('scan'); // the result may have opened over another tab
+        }}
+        t={t}
+      />
       {app.paywall ? (
         <View style={StyleSheet.absoluteFill}>
           <PaywallScreen reason={app.paywall} onClose={app.closePaywall} onBuy={app.buy} onRestore={app.restore} t={t} />

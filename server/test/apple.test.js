@@ -71,12 +71,44 @@ test('forgeries are rejected', () => {
 
 test('expired and refunded subscriptions stop working', async () => {
   assert.equal((await subs.submit('d_2', [jws(T({ originalTransactionId: '200', expiresDate: Date.now() - 1000 }))], ROOT)).pro, false);
-  await subs.submit('d_3', [jws(T({ originalTransactionId: '300' }))], ROOT);
+  const first = jws(T({ originalTransactionId: '300' }));
+  await subs.submit('d_3', [first], ROOT);
   const refund = jws(T({ originalTransactionId: '300', revocationDate: Date.now(), signedDate: Date.now() + 1000 }));
   await subs.notification(jws({ signedDate: Date.now(), data: { signedTransactionInfo: refund } }), ROOT);
   assert.equal((await subs.status(['d_3'])).pro, false);
-  await subs.submit('d_3', [jws(T({ originalTransactionId: '300', signedDate: Date.now() - 5000 }))], ROOT);
+  assert.equal((await subs.submit('d_3', [first], ROOT)).verified, 1);
   assert.equal((await subs.status(['d_3'])).pro, false, 'an old signature does not undo a refund');
+});
+
+test('an earlier period never takes away the one that is paid now', async () => {
+  const id = { originalTransactionId: '500' };
+  const DAY = 86400000;
+  const now = Date.now();
+  const period = (from, o) => jws(T({ ...id, purchaseDate: now + from * DAY, expiresDate: now + (from + 30) * DAY, signedDate: now, ...o }));
+  const pro = async () => (await subs.status(['d_5'])).pro;
+  await subs.submit('d_5', [period(-1)], ROOT);
+  await subs.submit('d_5', [period(-31, { signedDate: now + 1000 })], ROOT);
+  assert.equal(await pro(), true, 'an expired renewal that was signed later');
+  await subs.submit('d_5', [period(-61, { signedDate: now + 2000, revocationDate: now })], ROOT);
+  assert.equal(await pro(), true, 'a refund of an earlier month');
+  await subs.submit('d_5', [period(-1, { signedDate: now + 3000, revocationDate: now })], ROOT);
+  assert.equal(await pro(), false, 'a refund of the current month');
+  await subs.submit('d_5', [period(-1)], ROOT);
+  assert.equal(await pro(), false, 'the old signature does not undo it');
+  await subs.submit('d_5', [period(0, { purchaseDate: now })], ROOT);
+  assert.equal(await pro(), true, 'a new purchase works');
+});
+
+test('the grace period survives a visit of the app and ends with it', async () => {
+  const now = Date.now();
+  const tx = (o) => jws(T({ originalTransactionId: '600', purchaseDate: now - 31 * 86400000, expiresDate: now - 1000, ...o }));
+  await subs.submit('d_6', [tx()], ROOT);
+  assert.equal((await subs.status(['d_6'])).pro, false);
+  const renewal = jws({ gracePeriodExpiresDate: Date.now() + 86400000 });
+  await subs.notification(jws({ data: { signedTransactionInfo: tx(), signedRenewalInfo: renewal } }), ROOT);
+  assert.equal((await subs.status(['d_6'])).pro, true);
+  await subs.submit('d_6', [tx({ signedDate: Date.now() + 1000 })], ROOT);
+  assert.equal((await subs.status(['d_6'])).pro, true, 'the phone does not know about the grace period');
 });
 
 test('one purchase cannot be shared without end', async () => {

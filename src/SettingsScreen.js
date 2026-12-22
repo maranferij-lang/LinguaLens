@@ -45,19 +45,6 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
     });
   }
 
-  const Go = () => (
-    <View style={{ transform: [{ rotate: '-90deg' }] }}>
-      <IcChevron color={C.faint} />
-    </View>
-  );
-  const Row = ({ title, onPress, color, busy, right }) => (
-    <Pressable style={s.linkRow} onPress={onPress} disabled={busy} accessibilityRole="button">
-      <Text style={[s.linkText, { flex: 1 }, color && { color }]}>{title}</Text>
-      {busy ? <ActivityIndicator color={C.dim} /> : right}
-    </Pressable>
-  );
-  const Sep = () => <View style={s.sep} />;
-
   const syncText = { off: 'notSynced', ok: 'synced', failed: 'syncFailed' }[app.syncState];
 
   return (
@@ -79,7 +66,7 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
               {pro ? t('proUntil', { d: new Date(sub.until).toLocaleDateString(t.lang) }) : t('getProHint')}
             </Text>
           </View>
-          <Go />
+          <Go C={C} />
         </Press>
 
         <Text style={s.sectionLabel}>{t('account')}</Text>
@@ -93,10 +80,10 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
                   <Text style={s.accountEmail} numberOfLines={1}>{user.email}</Text>
                 </View>
               </View>
-              <Sep />
-              <Row title={t('logout')} onPress={() => ask(t('logoutTitle'), t('logoutMsg'), t('logout'), app.leaveAccount)} />
-              <Sep />
-              <Row title={t('deleteAccount')} color={C.red} onPress={confirmDelete} busy={deleting} />
+              <View style={s.sep} />
+              <Row s={s} C={C} title={t('logout')} onPress={() => ask(t('logoutTitle'), t('logoutMsg'), t('logout'), app.leaveAccount)} />
+              <View style={s.sep} />
+              <Row s={s} C={C} title={t('deleteAccount')} color={C.red} onPress={confirmDelete} busy={deleting} />
             </>
           ) : (
             <Pressable style={s.accountRow} onPress={onOpenAuth} accessibilityRole="button">
@@ -105,7 +92,7 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
                 <Text style={s.accountName}>{t('signIn')}</Text>
                 <Text style={s.accountEmail}>{t('signInHint')}</Text>
               </View>
-              <Go />
+              <Go C={C} />
             </Pressable>
           )}
         </Glass>
@@ -199,7 +186,7 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
             <Text style={s.switchTitle}>{t('inDict', { n: words.length })}</Text>
             <Text style={s.dimText}>{t(syncText)}</Text>
           </View>
-          <Sep />
+          <View style={s.sep} />
           <View style={[s.switchRow, { padding: 14 }]}>
             <View style={{ flex: 1, paddingRight: 12 }}>
               <Text style={s.switchTitle}>{t('analytics')}</Text>
@@ -213,13 +200,22 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
               accessibilityLabel={t('analytics')}
             />
           </View>
+          {/* App Store Guideline 5.1.1(ii): a consent can be taken back. The next shot asks again. */}
+          {settings.aiConsent ? (
+            <>
+              <View style={s.sep} />
+              <Row s={s} C={C} title={t('aiRevoke')} onPress={() => app.saveSettings({ aiConsent: '' })} />
+            </>
+          ) : null}
           {words.length ? (
             <>
-              <Sep />
+              <View style={s.sep} />
               <Row
+                s={s}
+                C={C}
                 title={t('clearDict')}
                 color={C.red}
-                onPress={() => ask(t('clearTitle'), t('clearMsg', { n: words.length }), t('clear'), app.clearAll)}
+                onPress={() => ask(t('clearTitle'), t('clearMsg', { n: words.length }) + (user ? ' ' + t('clearEverywhere') : ''), t('clear'), app.clearAll)}
               />
             </>
           ) : null}
@@ -227,13 +223,13 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
 
         <Text style={s.sectionLabel}>{t('about')}</Text>
         <Glass style={{ padding: 0, overflow: 'hidden' }}>
-          <Row title={t('support')} onPress={() => openLegal('support', t)} right={<Go />} />
-          <Sep />
-          <Row title={t('privacy')} onPress={() => openLegal('privacy', t)} right={<Go />} />
-          <Sep />
-          <Row title={t('terms')} onPress={() => openLegal('terms', t)} right={<Go />} />
-          <Sep />
-          <Row title={t('replayOnb')} onPress={onReplayOnb} right={<Go />} />
+          <Row s={s} C={C} title={t('support')} onPress={() => openLegal('support', t)} right={<Go C={C} />} />
+          <View style={s.sep} />
+          <Row s={s} C={C} title={t('privacy')} onPress={() => openLegal('privacy', t)} right={<Go C={C} />} />
+          <View style={s.sep} />
+          <Row s={s} C={C} title={t('terms')} onPress={() => openLegal('terms', t)} right={<Go C={C} />} />
+          <View style={s.sep} />
+          <Row s={s} C={C} title={t('replayOnb')} onPress={onReplayOnb} right={<Go C={C} />} />
         </Glass>
 
         {__DEV__ ? <Diagnostics s={s} C={C} t={t} /> : null}
@@ -246,6 +242,20 @@ export default function SettingsScreen({ app, onReplayOnb, onOpenAuth }) {
     </ScrollView>
   );
 }
+
+// Outside of the screen: a component created during a render is a new one every time,
+// so its button would be rebuilt under the finger and under the VoiceOver cursor
+const Go = ({ C }) => (
+  <View style={{ transform: [{ rotate: '-90deg' }] }}>
+    <IcChevron color={C.faint} />
+  </View>
+);
+const Row = ({ title, onPress, color, busy, right, s, C }) => (
+  <Pressable style={s.linkRow} onPress={onPress} disabled={busy} accessibilityRole="button">
+    <Text style={[s.linkText, { flex: 1 }, color && { color }]}>{title}</Text>
+    {busy ? <ActivityIndicator color={C.dim} /> : right}
+  </Pressable>
+);
 
 // Development builds only: is the local server reachable from the phone
 function Diagnostics({ s, C, t }) {
@@ -302,7 +312,6 @@ const makeStyles = (C) =>
     sepInner: { height: StyleSheet.hairlineWidth, backgroundColor: C.sep, marginVertical: 14 },
     linkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 14 },
     linkText: { color: C.text, fontSize: 16, fontFamily: F.semi },
-
 
     switchRow: { flexDirection: 'row', alignItems: 'center' },
     switchTitle: { color: C.text, fontSize: 16, letterSpacing: -0.1, fontFamily: F.bold, marginBottom: 3 },

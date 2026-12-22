@@ -112,10 +112,12 @@ Metrics, described in [KPI.md](KPI.md):
 curl.exe -H "authorization: Bearer YOUR_ADMIN_TOKEN" https://YOUR-ADDRESS.run.app/admin/kpi
 ```
 
-Errors: Cloud Run → Logs. Create log-based alerts for `APP CRASH` and for `severity>=ERROR`.
+Errors: Cloud Run → Logs. They are kept for 30 days by default, and the privacy policy says so: if you change that, change `server/legal.js`. Create log-based alerts for `APP CRASH` and for `severity>=ERROR`.
 
 Changing `APP_TOKEN` cuts off every installed version of the app, so do it only together with an update.
 
 ## Another AI provider
 
-`PROVIDER: anthropic` and `ANTHROPIC_API_KEY` in `env.yaml`, `AI_PROVIDER` in `src/config.js`, then a new build of the app: the consent screen must name the company that receives the photo. The privacy policy changes by itself.
+`PROVIDER: anthropic` and `ANTHROPIC_API_KEY` in `env.yaml`, `AI_PROVIDER` in `src/config.js`, then a new build of the app: the consent screen must name the company that receives the photo. The privacy policy changes by itself, and the new version asks everybody for consent again.
+
+Versions that are already installed still name the old company. Switch the server only when they are nearly gone, or run a second server for the new version.

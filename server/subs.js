@@ -1,5 +1,5 @@
 // Subscription state. The source of truth is what Apple signed, not what the app says.
-//   txns/{originalTransactionId}: { until, productId, trial, signedAt, owners[] }
+//   txns/{originalTransactionId}: { boughtAt, until, grace, productId, trial, signedAt, owners[] }
 //   subs/{principal}:             { txn }
 // principal = "u_<user id>" for an account, "d_<device hash>" for a guest.
 const store = require('./store');
@@ -16,10 +16,16 @@ async function saveTxn(t, principal, extraUntil = 0) {
       if (owners.length >= MAX_OWNERS) owners.shift();
       owners.push(principal);
     }
-    // Notifications may arrive out of order: an older signature must not overwrite a newer one
-    if (old && old.signedAt > t.signedAt) return { ...old, owners };
+    // Transactions arrive in any order. A later period always wins: a refund or a repeat of
+    // an earlier one must not take away what is paid now. Within one period the newer signature wins.
+    const was = old?.boughtAt || 0;
+    if (old && (t.boughtAt < was || (t.boughtAt === was && old.signedAt > t.signedAt))) return { ...old, owners };
+    // Only Apple's notification knows about the grace period, the transaction on the phone does not
+    const grace = Math.max(extraUntil, old && t.boughtAt === was ? old.grace || 0 : 0);
     return {
-      until: t.until && Math.max(t.until, extraUntil),
+      boughtAt: t.boughtAt,
+      until: t.until && Math.max(t.until, grace),
+      grace,
       productId: t.productId,
       trial: t.trial,
       signedAt: t.signedAt,

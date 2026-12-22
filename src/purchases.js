@@ -25,19 +25,22 @@ const settle = (how, value) => {
   waiting = null;
 };
 
+// This plan is already active: the money was taken earlier, for example when our server did not answer
+const isOwned = (e) => e?.code === 'already-owned';
+
 let listening = false;
 function listen() {
   if (listening) return;
   listening = true;
   iap.purchaseUpdatedListener((p) => arrived([p]));
-  iap.purchaseErrorListener((e) => settle('reject', e));
+  iap.purchaseErrorListener((e) => isOwned(e) || settle('reject', e)); // buyPlan handles this one
 }
 
 async function arrived(purchases) {
   try {
     const sub = await deliver(purchases);
-    settle('resolve', sub);
-    onChange(sub);
+    if (waiting) settle('resolve', sub);
+    else onChange(sub);
   } catch (e) {
     settle('reject', e);
   }
@@ -128,16 +131,20 @@ export async function buyPlan(id) {
         const list = [r].flat().filter((p) => p?.purchaseToken);
         if (list.length) arrived(list);
       },
-      (e) => settle('reject', e)
+      (e) => {
+        if (!isOwned(e)) return settle('reject', e);
+        active().then(arrived, () => settle('reject', Object.assign(new Error('owned'), { code: 'UNCONFIRMED' })));
+      }
     );
   });
 }
 
 export async function restore() {
   if (!(await connectStore(onChange))) throw Object.assign(new Error('NO_STORE'), { code: 'NO_STORE' });
-  await iap.syncIOS();
+  // Fails also when the person closes the Apple ID window. What the phone already knows is still there.
+  await iap.syncIOS().catch(() => {});
   const list = await active();
-  return list.length ? deliver(list) : { pro: false };
+  return list.length ? deliver(list) : apiSubscription();
 }
 
 export async function manageSubscription(openUrl) {

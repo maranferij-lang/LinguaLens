@@ -81,14 +81,25 @@ async function sync(uid, body) {
         const cur = parse(doc) || { words: {}, gone: {} };
         for (const [id, time] of change.gone) {
           const when = Math.min(time, now);
-          if (cur.words[id] && cur.words[id].updatedAt > when) continue; // edited later than deleted
+          // `seen` puts a record into the answer: a phone whose change is refused must get our version
+          if (cur.words[id] && cur.words[id].updatedAt > when) {
+            cur.words[id].seen = now; // edited later than deleted
+            continue;
+          }
           delete cur.words[id];
           cur.gone[id] = { at: Math.max(cur.gone[id]?.at || 0, when), seen: now };
         }
         for (const w of change.words) {
-          if (cur.gone[w.id] && cur.gone[w.id].at >= w.updatedAt) continue;
           const old = cur.words[w.id];
-          if (old && old.updatedAt > w.updatedAt) continue;
+          const gone = cur.gone[w.id];
+          if (gone && gone.at >= w.updatedAt) {
+            gone.seen = now;
+            continue;
+          }
+          if (old && old.updatedAt > w.updatedAt) {
+            old.seen = now;
+            continue;
+          }
           delete cur.gone[w.id];
           cur.words[w.id] = { ...w, seen: now };
         }
@@ -125,7 +136,7 @@ async function sync(uid, body) {
     const cur = parse(d);
     if (!cur) continue;
     for (const { seen, ...w } of Object.values(cur.words)) if (seen >= since - OVERLAP) out.words.push(w);
-    for (const [id, g] of Object.entries(cur.gone)) if (since && g.seen >= since - OVERLAP) out.deleted.push(id);
+    for (const [id, g] of Object.entries(cur.gone)) if ((since || g.seen === now) && g.seen >= since - OVERLAP) out.deleted.push(id);
   }
   return out;
 }

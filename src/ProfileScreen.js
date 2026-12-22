@@ -78,6 +78,7 @@ export default function ProfileScreen({ words, activity, stats, streak, achievem
   return (
     <ScrollView
       style={s.root}
+      keyboardShouldPersistTaps="handled" // the name editor is inside: its first tap must not only close the keyboard
       contentContainerStyle={{ paddingBottom: tabInset + 24 }}
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="never"
