@@ -11,7 +11,8 @@ export const KEYS = {
   wod: 'll_wod_v1',
   user: 'll_user_v1',
   profilePatch: 'll_profile_patch_v1',
-  sync: 'll_sync_v1', // { uid, since, deleted: { id: time }, former: [uid] }
+  sync: 'll_sync_v1', // { uid, since, deleted: { id: time } }
+  former: 'll_former_v1', // [uid]: previous owners of the words on this phone, see inherit()
   switching: 'll_switch_v1', // the next state while accounts are being switched, see switchOwner()
   usage: 'll_usage_v2',
   sub: 'll_sub_v2',

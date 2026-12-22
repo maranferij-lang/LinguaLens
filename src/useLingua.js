@@ -61,6 +61,7 @@ export function useLingua({ openTab }) {
   const [stats, setStats, statsRef] = useStored(KEYS.stats, {});
   const [seen, setSeen, seenRef] = useStored(KEYS.seen, []);
   const [sync, setSync, syncRef] = useStored(KEYS.sync, NO_SYNC);
+  const [, setFormer, formerRef] = useStored(KEYS.former, []);
   const [settings, setSettings, settingsRef] = useStored(KEYS.settings, {
     ...defaultLangs(getLocales()[0]?.languageCode),
     theme: 'system',
@@ -96,11 +97,11 @@ export function useLingua({ openTab }) {
     setSessionDeadHandler(sessionDied);
     (async () => {
       setDeviceId(await getDeviceId());
-      const [w, st, a, ob, stt, sn, sy, us, sb, cache, knownUser, tracked, journal] = await Promise.all([
+      const [w, st, a, ob, stt, sn, sy, us, sb, cache, knownUser, tracked, fo, journal] = await Promise.all([
         load(KEYS.words, []), load(KEYS.settings, null), load(KEYS.activity, {}), load(KEYS.onboarded, 0),
         load(KEYS.stats, {}), load(KEYS.seen, []), load(KEYS.sync, NO_SYNC), load(KEYS.usage, null),
         load(KEYS.sub, { pro: false }), load(KEYS.wod, null), load(KEYS.user, null), load(KEYS.subTracked, {}),
-        load(KEYS.switching, null),
+        load(KEYS.former, []), load(KEYS.switching, null),
       ]);
       subTracked.current = tracked;
       // The app was closed while the accounts were being switched: finish it. The owner is written last,
@@ -114,7 +115,8 @@ export function useLingua({ openTab }) {
       setStats(half?.stats || stt, !!half);
       setSeen(half?.seen || sn, !!half);
       setSync(half?.sync || sy, !!half);
-      if (journal) save(KEYS.switching, null);
+      setFormer(fo, false);
+      if (journal) dropAside(journal.sync.uid).then(() => save(KEYS.switching, null));
       setUsage(us, false);
       setSub(sb, false);
       setWod((x) => ({ ...x, cache }));
@@ -412,9 +414,10 @@ export function useLingua({ openTab }) {
       setActivity((a) => mergeMax(a, res.activity));
       const left = new Set(next.words.map((w) => w.photo));
       before.filter((w) => !left.has(w.photo)).forEach((w) => dropPhoto(w.photo));
+      await inherit(uid);
+      if (userRef.current?.id !== uid) return;
       lastSync.current = Date.now();
       setSyncFailed(false);
-      if (next.sync.former?.length) await inherit(uid).catch(() => {}); // asked again with the next sync
       if (wordsRef.current.some((w) => w.dirty) || Object.keys(syncRef.current.deleted).length) syncSoon();
     } catch (_) {
       setSyncFailed(true); // stays marked, goes with the next change or return to the app
@@ -444,8 +447,8 @@ export function useLingua({ openTab }) {
     const saved = await loadAside(uid);
     const nothing = { words: [], activity: {}, stats: {}, seen: [] };
     const mine = saved || nothing;
-    const former = [...new Set([...(saved?.sync?.former || []), ...(owner ? [owner] : [])])];
     let here, guest, next;
+    if (owner) setFormer((list) => [...new Set([...list, owner])]);
     do {
       here = { words: wordsRef.current, activity: activityRef.current, stats: statsRef.current, seen: seenRef.current };
       if (owner) await putAside(owner, { ...here, words: here.words.filter((w) => !w.guest), sync: syncRef.current });
@@ -459,7 +462,7 @@ export function useLingua({ openTab }) {
         activity: mergeMax(mine.activity, guest.activity),
         stats: mergeMax(mine.stats, guest.stats),
         seen: [...new Set([...mine.seen, ...guest.seen])],
-        sync: { uid, since: saved?.sync?.since || 0, deleted: { ...saved?.sync?.deleted, ...deleted }, former },
+        sync: { uid, since: saved?.sync?.since || 0, deleted: { ...saved?.sync?.deleted, ...deleted } },
       };
       // The five keys below are not written at once. If the app is closed in between, the next launch finishes it.
       await putSwitch(next);
@@ -474,32 +477,32 @@ export function useLingua({ openTab }) {
     setSync(next.sync);
     const left = new Set(next.words.map((w) => w.photo));
     guest.words.filter((w) => !left.has(w.photo)).forEach((w) => dropPhoto(w.photo));
+    await dropAside(uid);
     await save(KEYS.switching, null);
-    if (saved) await dropAside(uid);
   }
 
   // The previous owner of the words on this phone may have deleted the account from another phone.
-  // Then nobody will come back for them, and they join the account that signed in after that,
-  // usually of the same person. sync.former: previous owners not asked about yet.
+  // Then nobody will come back for them, and they join the account that is signed in now,
+  // usually of the same person. The list belongs to the phone: accounts come and go.
   async function inherit(uid) {
-    for (const from of syncRef.current.former) {
-      const { gone } = await apiAccountGone(from);
+    while (formerRef.current.length) {
+      const from = formerRef.current[0];
+      const { gone } = from === uid ? {} : await apiAccountGone(from);
       const left = gone && (await loadAside(from));
       if (userRef.current?.id !== uid || syncRef.current.uid !== uid) return;
-      let deleted = {};
       if (left) {
         const before = wordsRef.current;
         const merged = dedupe([...before, ...left.words.map((w) => touch(w, w.updatedAt || w.addedAt))]);
-        deleted = merged.deleted;
         setWords(merged.words);
+        setSync((x) => ({ ...x, deleted: { ...x.deleted, ...merged.deleted } }));
         setActivity((a) => mergeMax(a, left.activity));
         setStats((x) => mergeMax(x, left.stats));
         setSeen((x) => [...new Set([...x, ...left.seen])]);
         const photos = new Set(merged.words.map((w) => w.photo));
         [...before, ...left.words].filter((w) => !photos.has(w.photo)).forEach((w) => dropPhoto(w.photo));
       }
-      setSync((x) => ({ ...x, former: x.former.filter((id) => id !== from), deleted: { ...x.deleted, ...deleted } }));
       if (left) await dropAside(from);
+      setFormer((list) => list.filter((id) => id !== from));
     }
   }
 

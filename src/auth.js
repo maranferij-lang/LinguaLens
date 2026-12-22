@@ -25,7 +25,10 @@ export async function loadSession(firstLaunch) {
 async function setSession(token, user) {
   session++;
   setSessionToken(token);
-  await Promise.all([secureSet(TOKEN_KEY, token), save(KEYS.user, user), save(KEYS.profilePatch, null)]);
+  // In this order: whenever the app is closed, the saved profile is never another person's than the token
+  await Promise.all([save(KEYS.user, null), save(KEYS.profilePatch, null)]);
+  await secureSet(TOKEN_KEY, token);
+  if (user) await save(KEYS.user, user);
 }
 
 const enter = async (d) => {

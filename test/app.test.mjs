@@ -159,7 +159,7 @@ test('the answer about the deleted account comes later: the words still join the
   await b.app.deleteAccount();
   a.loseAnswer = (url) => url.includes('/account-gone');
   await a.signUp(me);
-  await a.until((x) => x.syncState === 'ok');
+  await a.until((x) => x.syncState === 'failed');
   await a.add('box'); // the person gives up and starts again
   const c = await a.reopen();
   await c.synced();
@@ -168,6 +168,64 @@ test('the answer about the deleted account comes later: the words still join the
   await other.signIn(me);
   await other.synced();
   assert.equal(other.words(), 'box cup');
+});
+
+test('the words of a deleted account do not get lost with the account that was to take them', async () => {
+  for (const end of ['deletes it', 'signs out', 'is deleted elsewhere']) {
+    const [p, other, first, second] = [await makePhone(), await makePhone(), email(), email()];
+    await p.signUp(first);
+    await p.addWithPhoto('cup');
+    await p.synced();
+    await p.app.leaveAccount();
+    await other.signIn(first);
+    await other.app.deleteAccount();
+    p.loseAnswer = (url) => url.includes('/account-gone');
+    await p.signUp(second);
+    await p.until((a) => a.syncState === 'failed');
+    if (end === 'deletes it') await p.app.deleteAccount();
+    else await p.app.leaveAccount();
+    if (end === 'is deleted elsewhere') {
+      await other.signIn(second);
+      await other.app.deleteAccount();
+    }
+    p.loseAnswer = null;
+    await p.signUp(email());
+    await p.synced();
+    assert.equal(p.words(), 'cup+', `the second account: ${end}`);
+  }
+});
+
+test('what was put aside is not read again: deleted words do not come back', async () => {
+  for (const closeAfter of [2, 4, 6, 8, 10, 12]) {
+    const [p, anna, boris] = [await makePhone(), email(), email()];
+    await p.signUp(boris);
+    await p.add('old');
+    await p.add('keep');
+    await p.synced();
+    await p.app.leaveAccount();
+    p.loseAnswer = (url) => url.includes('/account-gone');
+    await p.signUp(anna);
+    await p.until((a) => a.syncState === 'failed');
+    await p.app.leaveAccount();
+    await sleep(30);
+    p.writes = 0;
+    p.closeAfter = closeAfter;
+    const done = p.signIn(boris).catch(() => {});
+    await Promise.race([p.until(() => p.closed), done.then(() => sleep(60))]);
+    const q = await p.reopen();
+    if (!q.app.user) await q.signIn(boris);
+    await q.synced();
+    q.app.deleteWord(q.app.words.find((w) => w.word === 'old').id);
+    await sleep(10);
+    await q.synced();
+    await q.app.leaveAccount();
+    const other = await makePhone();
+    await other.signIn(boris);
+    await other.app.deleteAccount();
+    await q.signIn(anna);
+    await q.synced();
+    assert.equal(q.words(), 'keep', `closed after write ${closeAfter}`);
+  }
 });
 
 test('no room on the disk at sign-in: the words of the previous person cannot be erased by mistake', async () => {
@@ -244,6 +302,35 @@ test('the app is closed while accounts are being switched: nobody loses or gains
       assert.equal(q.words(), 'cup+ unsent+', when);
     }
   );
+});
+
+test('the app is closed during two sign-ins in a row: the profile and the session are of one person', async () => {
+  const moments = [1, 2, 3, 4].flatMap((a) => [1, 2, 3, 4].map((b) => [a, b]));
+  const slow = { keychainMs: 10 }; // the keychain and the disk do not wait for each other
+  await Promise.all(moments.map(async ([first, second]) => {
+    const [o, anna, boris] = [await makePhone(), email(), email()];
+    await o.signUp(anna);
+    await o.app.leaveAccount();
+    await o.signUp(boris);
+    let p = await makePhone(slow);
+    for (const [who, closeAfter] of [[anna, first], [boris, second]]) {
+      p.writes = 0;
+      p.closeAfter = closeAfter;
+      p.signIn(who).catch(() => {});
+      await p.until(() => p.closed);
+      p = await p.reopen();
+      await sleep(60);
+      assert.ok(!p.app.user || p.app.user.email === who, `closed after writes ${first} and ${second}`);
+      if (p.app.user && who === anna) await p.app.leaveAccount();
+    }
+    if (!p.app.user) await p.signIn(boris);
+    await p.add('cup');
+    await p.synced();
+    const other = await makePhone();
+    await other.signIn(anna);
+    await other.synced();
+    assert.equal(other.words(), '', `closed after writes ${first} and ${second}`);
+  }));
 });
 
 test('the app is closed while the first person comes back after a deleted account', async () => {

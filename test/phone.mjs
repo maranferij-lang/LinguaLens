@@ -157,7 +157,7 @@ export async function makePhone({ disk = {}, keychain = {}, files = new Set(), l
     await sleep(10);
     await p.until((a) => {
       const sync = JSON.parse(disk.ll_sync_v1 || '{}');
-      return a.user && sync.uid === a.user.id && sync.since && !sync.former?.length && !Object.keys(sync.deleted).length &&
+      return a.user && sync.uid === a.user.id && sync.since && !JSON.parse(disk.ll_former_v1 || '[]').length && !Object.keys(sync.deleted).length &&
         a.syncState === 'ok' && !a.words.some((w) => w.dirty) && JSON.stringify(a.words) === disk.ll_words_v1;
     });
   };
